@@ -105,7 +105,7 @@ export async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { 
     const j = await res.json().catch(() => ({ ok: false, mensaje: `El servidor respondió ${res.status}` }));
     return res.ok ? j : { ...j, ok: false, mensaje: j.mensaje ?? `El servidor respondió ${res.status}` };
   } catch {
-    return { ok: false, mensaje: "No hubo conexión con el servidor. Revisa el internet e intenta de nuevo." } as T & { ok: boolean; mensaje?: string };
+    return { ok: false, mensaje: "Se perdió la conexión con el servidor (puede ser la señal del celular). Intenta de nuevo; si se repite, prueba con wifi." } as T & { ok: boolean; mensaje?: string };
   }
 }
 
@@ -251,6 +251,16 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     setConIva(r.leido.incluye_iva === true);
     const estante = r.modo === "estante";
     setCab((c) => ({ ...c, observacion: estante ? "Reposición por foto del estante · Effi Connect" : [r.leido.tipo === "factura" ? "Factura" : r.leido.tipo === "lista" ? "Lista" : "Documento", r.leido.numero, "· leída por foto en Effi Connect"].filter(Boolean).join(" ") }));
+    // Las fotos que faltan se piden aparte, de a pocas, sin hacer esperar la lectura.
+    const sinFoto = [...new Set(r.renglones.flatMap((x) => x.opciones).filter((o) => o.foto == null).map((o) => o.id))];
+    (async () => {
+      for (let i = 0; i < sinFoto.length && i < 60; i += 6) {
+        const f = await llamar<{ fotos: Record<string, string> }>({ accion: "fotos", cuenta, ids: sinFoto.slice(i, i + 6) });
+        if (!f.ok) break;
+        const con = (a: Art | null) => (a && a.foto == null && a.id in f.fotos ? { ...a, foto: f.fotos[a.id] } : a);
+        setLineas((ls) => ls.map((l) => ({ ...l, articulo: con(l.articulo), opciones: l.opciones.map((o) => con(o)!) })));
+      }
+    })();
     setLineas(r.renglones.map((x, i) => ({
       clave: `l${i}`, leido: [x.leido.referencia, x.leido.descripcion].filter(Boolean).join(" · ") + (estante ? ` · se ven ${x.cantidad}` : ""),
       articulo: x.articulo, opciones: x.opciones, contado: estante ? x.cantidad : null,

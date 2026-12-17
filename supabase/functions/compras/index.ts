@@ -67,14 +67,18 @@ async function rpc(fn: string, body: unknown, token = SERVICE_KEY, apikey = SERV
 /** Lectura de una tabla con la llave del servidor, de 1.000 en 1.000 (el tope por respuesta de la API). */
 async function tabla(ruta: string): Promise<Json[]> {
   const filas: Json[] = [];
-  for (let desde = 0; desde < 50_000; desde += 1000) {
+  const pedir = async (desde: number): Promise<Json[]> => {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/${ruta}`, {
       headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Range: `${desde}-${desde + 999}`, 'Range-Unit': 'items' },
     });
     if (!res.ok) throw new Error(`Lectura HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const xs: Json[] = await res.json();
-    filas.push(...xs);
-    if (xs.length < 1000) break;
+    return res.json();
+  };
+  // De 8 en 8 a la vez: el catálogo (~38.000 artículos) se lee en pocos segundos.
+  for (let desde = 0; desde < 60_000; desde += 8000) {
+    const tramos = await Promise.all(Array.from({ length: 8 }, (_, i) => pedir(desde + i * 1000)));
+    for (const xs of tramos) filas.push(...xs);
+    if (tramos.some((xs) => xs.length < 1000)) break;
   }
   return filas;
 }
@@ -311,11 +315,15 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     generationConfig: { responseMimeType: 'application/json' },
   };
   let ultimo = '';
+  // Pensar poco: leer una factura no lo necesita y responde mucho más rápido. Si el modelo no acepta el ajuste, va sin él.
+  const pedir = (modelo: string, rapido: boolean) => fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
+    body: JSON.stringify(rapido ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } } : cuerpo),
+  });
   for (const modelo of MODELOS) {
-    const res = await fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, body: JSON.stringify(cuerpo),
-    });
-    const t = await res.text();
+    let res = await pedir(modelo, true);
+    let t = await res.text();
+    if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); }
     if (res.status === 404) { ultimo = `El modelo ${modelo} no está disponible.`; continue; }
     if (res.status === 429) throw new Error('Gemini dice que se usó todo el cupo gratis por ahora. Espera un minuto y vuelve a intentar.');
     if (res.status === 400 && /api.?key/i.test(t)) throw new Error('Gemini no aceptó la llave. Revisa la llave de Gemini en Configuración.');
@@ -404,7 +412,6 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
       articulo: elegido, opciones: cands,
     };
   });
-  await completarFotos(effi, cuenta, renglones.flatMap((r) => r.opciones));
   return {
     ok: true, modelo, modo, catalogo: arts.length,
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
@@ -414,7 +421,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
 
 /** Fotos que la copia del catálogo todavía no trajo: se piden a Effi (pocas, para no demorar) y se guardan. */
 async function completarFotos(effi: Effi, cuenta: string, cands: { id: number; foto: string | null }[]) {
-  const faltan = [...new Set(cands.filter((c) => c.foto == null).map((c) => c.id))].slice(0, 12);
+  const faltan = [...new Set(cands.filter((c) => c.foto == null).map((c) => c.id))].slice(0, 6);
   const halladas: { id: number; foto: string }[] = [];
   for (const id of faltan) {
     const { status, j } = await effi.get('articulo', { id, por_pagina: 1, pagina: 1 }).catch(() => ({ status: 0, j: {} as Json }));
@@ -559,6 +566,15 @@ Deno.serve(async (req) => {
         const r = await effi.todo('sucursal');
         if (r.negado) return json(200, { ok: false, mensaje: 'La API key no tiene permiso para consultar sucursales en Effi.' });
         return json(200, { ok: true, sucursales: r.filas.map((x) => ({ id: entero(x.id), nombre: nombreDe(x) })).filter((x) => x.id != null && (!permitidas || permitidas.includes(x.id))) });
+      }
+      case 'fotos': {
+        // Fotos que faltan de unos artículos: el panel las pide después de mostrar el borrador, para no demorar la lectura.
+        const ids = lista(b.ids).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 6);
+        if (!ids.length) return json(200, { ok: true, fotos: {} });
+        const ya = await tabla(`inv_articulos?cuenta=eq.${encodeURIComponent(cuenta)}&id=in.(${ids.join(',')})&select=id,foto`);
+        const cands = ya.map((a) => ({ id: Number(a.id), foto: a.foto as string | null }));
+        await completarFotos(effi, cuenta, cands);
+        return json(200, { ok: true, fotos: Object.fromEntries(cands.map((c) => [c.id, c.foto ?? ''])) });
       }
       case 'crear_proveedor': return json(200, await crearProveedor(effi, b.proveedor ?? {}));
       case 'proveedores': {
