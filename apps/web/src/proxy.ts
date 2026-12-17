@@ -26,6 +26,25 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
   const enLogin = ruta.startsWith("/login") || ruta.startsWith("/registro");
+  // Doble factor: si el usuario activó Google Authenticator y esta sesión aún no puso el código, solo ve /verificar.
+  let faltaCodigo = false;
+  if (data?.claims) {
+    const { data: nivel } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    faltaCodigo = nivel?.currentLevel === "aal1" && nivel?.nextLevel === "aal2";
+  }
+  if (ruta.startsWith("/verificar")) {
+    if (faltaCodigo) return response;
+    const url = request.nextUrl.clone();
+    url.pathname = data?.claims ? "/" : "/login";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+  if (faltaCodigo) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/verificar";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
   if (!data?.claims && !enLogin) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
