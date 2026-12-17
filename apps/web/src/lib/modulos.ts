@@ -11,6 +11,7 @@ export const MODULOS = [
   { id: "automatizacion", nombre: "Agente", detalle: "Órdenes de venta y novedades del agente", rutas: ["/agente"] },
   { id: "proveeduria", nombre: "Proveeduría", detalle: "Tablero de la proveeduría: ventas a las tiendas, inventario, compras y cartera", rutas: ["/proveeduria"] },
   { id: "compras", nombre: "Compras", detalle: "Orden de compra por foto: la factura o la lista se vuelve orden de compra en Effi", rutas: ["/compras"] },
+  { id: "inventario", nombre: "Inventario", detalle: "Agotados por bodega, reposición sugerida y ventas y rotación por categoría", rutas: ["/inventario"] },
   { id: "fidelizacion", nombre: "Fidelización", detalle: "Bonificaciones, cumpleaños y volumen de envíos de los clientes fidelizados", rutas: ["/fidelizacion"] },
 ] as const;
 export type ModuloId = (typeof MODULOS)[number]["id"];

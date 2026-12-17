@@ -945,4 +945,29 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.app_config_guardar_llave_compras($1, '')`, [cuenta]));
     expect((await db.query(`select 1 from vault.secrets where name = $1`, [`effi_api_key_compras_${cuenta}`])).rows).toHaveLength(0);
   });
+  it('inventario: agotados, reposición y categorías solo para quien tiene el módulo; las ventas las escribe el servidor', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'sin@example.com') on conflict (id) do nothing", [dueno, otro]);
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('INV_GT', 'Inventario de prueba', 'tienda', 'GT', 'GTQ', 10) on conflict (slug) do nothing`);
+    const filas = JSON.stringify([
+      { id: 1, descripcion: 'Vaso azul', nombre_categoria: 'Cocina', compras: true, gestion_stock: 3, stock_empresa: 0, stock_minimo: 2, costo_promedio: 10,
+        stock_bodegas: [{ bodega: 1, nombre_bodega: 'Principal', stock: 0 }] },
+      { id: 2, descripcion: 'Plato rojo', nombre_categoria: 'Cocina', compras: true, gestion_stock: 3, stock_empresa: 50, stock_minimo: 0, costo_promedio: 5, stock_bodegas: [] },
+      { id: 3, descripcion: 'Servicio', compras: true, gestion_stock: 0, stock_bodegas: [] },
+    ]);
+    await db.query(`select public.inv_guardar_articulos('INV_GT', $1::jsonb, 1, 1, true)`, [filas]);
+    await db.query(`select public.inv_guardar_ventas('INV_GT', 30, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30, total: 600 }])]);
+    await expect(como(dueno, () => db.query(`select public.inv_guardar_ventas('INV_GT', 30, '[]'::jsonb)`))).rejects.toThrow(/permission denied/);
+    const tablero = (quien: string) => como(quien, () => db.query<{ t: any }>(`select public.inv_tablero('INV_GT', 30) t`));
+    expect((await tablero(otro)).rows[0]!.t).toBeNull();
+    const t = (await tablero(dueno)).rows[0]!.t;
+    expect(t.resumen.articulos).toBe(2);
+    expect(t.agotados.map((a: { id: number }) => a.id)).toEqual([1]);
+    expect(t.por_bodega).toEqual([{ bodega: 'Principal', agotados: 1 }]);
+    expect(t.reposicion).toHaveLength(1);
+    expect(Number(t.reposicion[0].sugerido)).toBe(30);
+    expect(t.quietos.map((a: { id: number }) => a.id)).toEqual([2]);
+    expect(t.categorias[0].categoria).toBe('Cocina');
+  });
 });

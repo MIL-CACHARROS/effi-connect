@@ -6,13 +6,19 @@
 //   { accion: "maestros", cuenta }      → sucursales, bodegas, centros de costos, formas de pago, impuestos y lo que
 //                                         la cuenta suele usar en sus órdenes de compra.
 //   { accion: "proveedores", cuenta, texto } → busca proveedores en Effi por nombre o NIT.
-//   { accion: "leer", cuenta, fotos: [{ tipo, datos }] }
-//                                       → Gemini lee la factura o la lista; se busca el proveedor en Effi y cada
-//                                         renglón se cruza con el catálogo. Devuelve un borrador para revisar.
+//   { accion: "ventas", cuenta }        → unidades vendidas por artículo en 30 y 90 días (para Inventario).
+//   { accion: "leer", cuenta, modo, fotos: [{ tipo, datos }] }
+//                                       → modo "documento": Gemini lee la factura o la lista del proveedor y se busca
+//                                         el proveedor en Effi. Modo "estante": Gemini cuenta lo que se ve en el
+//                                         estante o la bodega. Cada renglón se cruza con el catálogo y trae su stock y
+//                                         sus ventas para sugerir cuánto pedir. Devuelve un borrador para revisar.
 //   { accion: "crear", cuenta, clave, orden }
 //                                       → crea la orden de compra en Effi (orden_c). `clave` hace que repetir no
 //                                         duplique la orden.
 //
+//   Cron (cabecera x-sync-token, cada 5 min): un tramo del catálogo de cada cuenta y, cada 3 horas, sus ventas.
+//
+// Estado, catálogo y ventas: quien tenga Compras o Inventario. Leer y crear: quien tenga Compras.
 // Las llaves (Gemini y Effi) nunca salen de aquí.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -71,9 +77,9 @@ async function tabla(ruta: string): Promise<Json[]> {
 
 class Effi {
   private ultima = 0;
-  constructor(private key: string) {}
+  constructor(private key: string, private gap = MIN_GAP_MS) {}
   private async turno() {
-    const espera = this.ultima + MIN_GAP_MS - Date.now();
+    const espera = this.ultima + this.gap - Date.now();
     if (espera > 0) await sleep(espera);
     this.ultima = Date.now();
   }
@@ -137,11 +143,11 @@ function articulo(r: Json) {
   };
 }
 
-async function sincronizar(effi: Effi, cuenta: string) {
+async function sincronizar(effi: Effi, cuenta: string, tramo = PAGINAS_POR_TRAMO) {
   const [estado] = await tabla(`inv_sync?cuenta=eq.${encodeURIComponent(cuenta)}&select=pagina,total_paginas`);
   let pagina = num(estado?.pagina) || 1;
   let total = num(estado?.total_paginas) || 1;
-  for (let i = 0; i < PAGINAS_POR_TRAMO; i++) {
+  for (let i = 0; i < tramo; i++) {
     const { status, j } = await effi.get('articulo', { por_pagina: 100, pagina });
     if (status === 401 || status === 403) return { ok: false, mensaje: 'La API key de Effi no tiene permiso para consultar artículos.' };
     if (j?.ok !== true) return { ok: false, mensaje: `Effi no entregó los artículos: ${mensajeEffi({ status, j })}` };
@@ -152,6 +158,51 @@ async function sincronizar(effi: Effi, cuenta: string) {
     pagina++;
   }
   return { ok: true, listo: false, pagina: pagina - 1, total_paginas: total };
+}
+
+/* ---------- ventas por artículo ---------- */
+// Remisiones sin facturar + facturas: lo facturado desde una remisión cuenta una sola vez. Effi devuelve hasta 1.000
+// artículos por consulta (los de mayor venta), que alcanza para reposición y rotación.
+async function ventas(effi: Effi, cuenta: string) {
+  const ahora = Date.now() - 5 * 3600e3; // fecha de Colombia (UTC-5)
+  const hasta = new Date(ahora).toISOString().slice(0, 10);
+  for (const dias of [30, 90]) {
+    const desde = new Date(ahora - dias * 864e5).toISOString().slice(0, 10);
+    const por = new Map<number, { unidades: number; total: number }>();
+    for (const [recurso, extra, nombre] of [['remision_v', { est_remision_v: 1 }, 'remisiones'], ['factura_v', {}, 'facturas']] as const) {
+      const { status, j } = await effi.get(recurso, { ...extra, desde, hasta, agrupar_por: 'articulo', limite: 1000 });
+      if (status === 401 || status === 403) return { ok: false, mensaje: `La API key no tiene permiso para consultar ${nombre} de venta.` };
+      if (j?.ok !== true) return { ok: false, mensaje: `Effi no entregó las ventas: ${mensajeEffi({ status, j })}` };
+      for (const f of lista(j.data)) {
+        const id = entero(f.clave);
+        if (id == null) continue;
+        const e = por.get(id) ?? { unidades: 0, total: 0 };
+        e.unidades += num(f.unidades); e.total += num(f.total);
+        por.set(id, e);
+      }
+    }
+    await rpc('inv_guardar_ventas', { p_cuenta: cuenta, p_dias: dias, p_filas: [...por].map(([articulo, v]) => ({ articulo, ...v })) });
+  }
+  return { ok: true };
+}
+
+async function cron() {
+  const cuentas: string[] = (await rpc('inv_cuentas_activas', {})) ?? [];
+  const res: Json = {};
+  for (const cuenta of cuentas) {
+    try {
+      const [llaves] = (await rpc('compras_llaves', { p_cuenta: cuenta })) ?? [];
+      if (!llaves?.effi) continue;
+      const effi = new Effi(llaves.effi, 1500); // despacio: el sync de guías usa la misma API key
+      const cat = await sincronizar(effi, cuenta, 8);
+      const [v] = await tabla(`inv_ventas?cuenta=eq.${encodeURIComponent(cuenta)}&select=actualizado_en&order=actualizado_en.desc&limit=1`);
+      const viejas = !v || Date.now() - new Date(v.actualizado_en).getTime() > 3 * 3600e3;
+      res[cuenta] = { catalogo: cat, ventas: viejas ? await ventas(effi, cuenta) : 'al día' };
+    } catch (e) {
+      res[cuenta] = { error: String(e instanceof Error ? e.message : e).slice(0, 200) };
+    }
+  }
+  return { ok: true, cuentas: res };
 }
 
 /* ---------- maestros de Effi ---------- */
@@ -222,9 +273,27 @@ Reglas:
 - El NIT va sin puntos ni espacios; si trae dígito de verificación, déjalo después de un guion (ej. 900123456-7).
 - Si algo no se lee bien, déjalo en null. Nunca inventes productos ni precios.`;
 
-async function gemini(llave: string, fotos: { tipo: string; datos: string }[]) {
+const INSTRUCCIONES_ESTANTE = `Eres un asistente de inventario de una tienda en Colombia. Te doy una o varias fotos de un estante, una
+vitrina o una bodega. Identifica cada producto distinto que se vea y cuenta cuántas unidades se ven de cada uno. No inventes nada.
+
+Responde SOLO con este JSON:
+{
+  "tipo": "estante",
+  "renglones": [
+    { "referencia": texto o null, "codigo_barras": texto o null, "descripcion": texto, "cantidad": número }
+  ],
+  "notas": texto corto o null
+}
+
+Reglas:
+- Un renglón por producto distinto. La descripción con lo que se lee en la etiqueta o el empaque: marca, tipo, tamaño, color.
+- "cantidad" son las unidades que se ven. Si unas tapan a otras y no se pueden contar bien, da tu mejor cuenta y dilo en "notas".
+- Si una referencia o un código de barras se lee claramente en la etiqueta, escríbelo; si no, null.
+- Si no se ve ningún producto, devuelve "renglones": [].`;
+
+async function gemini(llave: string, fotos: { tipo: string; datos: string }[], instrucciones = INSTRUCCIONES) {
   const cuerpo = {
-    contents: [{ role: 'user', parts: [{ text: INSTRUCCIONES }, ...fotos.map((f) => ({ inline_data: { mime_type: f.tipo, data: f.datos } }))] }],
+    contents: [{ role: 'user', parts: [{ text: instrucciones }, ...fotos.map((f) => ({ inline_data: { mime_type: f.tipo, data: f.datos } }))] }],
     generationConfig: { responseMimeType: 'application/json' },
   };
   let ultimo = '';
@@ -251,7 +320,10 @@ const normal = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 const fichas = (s: string) => normal(s).split(' ').filter((w) => w.length >= 2 || /\d/.test(w));
 const soloDigitos = (s: string) => s.replace(/\D+/g, '');
 
-type Art = { id: number; referencia: string | null; descripcion: string; codigos: string[]; impuestos: number[]; costo_ultimo: number | null; costo_promedio: number | null; f?: Set<string> };
+type Art = {
+  id: number; referencia: string | null; descripcion: string; codigos: string[]; impuestos: number[]; costo_ultimo: number | null; costo_promedio: number | null;
+  stock_empresa: number | null; stock_minimo: number | null; stock_en_compras: number | null; u30?: number; f?: Set<string>;
+};
 
 function candidatos(arts: Art[], r: Json) {
   const ref = normal(txt(r.referencia)), cod = soloDigitos(txt(r.codigo_barras));
@@ -267,7 +339,10 @@ function candidatos(arts: Art[], r: Json) {
     }
     return { a, p };
   }).filter((x) => x.p >= 0.25).sort((x, y) => y.p - x.p).slice(0, 5);
-  return puntuados.map(({ a, p }) => ({ id: a.id, referencia: a.referencia, descripcion: a.descripcion, impuestos: a.impuestos, costo: a.costo_ultimo ?? a.costo_promedio, puntaje: Math.round(p * 100) }));
+  return puntuados.map(({ a, p }) => ({
+    id: a.id, referencia: a.referencia, descripcion: a.descripcion, impuestos: a.impuestos, costo: a.costo_ultimo ?? a.costo_promedio, puntaje: Math.round(p * 100),
+    stock: a.stock_empresa, minimo: a.stock_minimo, en_compras: a.stock_en_compras, u30: a.u30 ?? 0,
+  }));
 }
 
 async function buscarProveedor(effi: Effi, p: Json) {
@@ -286,10 +361,13 @@ async function buscarProveedor(effi: Effi, p: Json) {
   return { elegido: xs.length === 1 ? xs[0] : null, opciones: xs };
 }
 
-async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[]) {
-  const { modelo, datos } = await gemini(llave, fotos);
-  const arts = (await tabla(`inv_articulos?cuenta=eq.${encodeURIComponent(cuenta)}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio`)) as Art[];
-  const proveedor = await buscarProveedor(effi, datos.proveedor ?? {});
+async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante') {
+  const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
+  const c = encodeURIComponent(cuenta);
+  const arts = (await tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras`)) as Art[];
+  const u30 = new Map((await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&select=articulo,unidades`)).map((v) => [Number(v.articulo), num(v.unidades)]));
+  for (const a of arts) a.u30 = u30.get(a.id) ?? 0;
+  const proveedor = modo === 'estante' ? { elegido: null, opciones: [] } : await buscarProveedor(effi, datos.proveedor ?? {});
   const renglones = lista(datos.renglones).slice(0, 200).map((r) => {
     const cands = candidatos(arts, r);
     const elegido = cands[0] && cands[0].puntaje >= 50 ? cands[0] : null;
@@ -301,8 +379,8 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
     };
   });
   return {
-    ok: true, modelo, catalogo: arts.length,
-    leido: { tipo: txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
+    ok: true, modelo, modo, catalogo: arts.length,
+    leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
     proveedor, renglones,
   };
 }
@@ -371,10 +449,17 @@ Deno.serve(async (req) => {
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     const ANON_KEY = req.headers.get('apikey') || ANON_ENV;
     const b: Json = await req.json().catch(() => ({}));
+    const tokenCron = req.headers.get('x-sync-token') || '';
+    if (tokenCron) {
+      if (!(await rpc('effi_check_sync_token', { p_token: tokenCron }))) return json(401, { ok: false, mensaje: 'Token inválido' });
+      return json(200, await cron());
+    }
     const cuenta = txt(b.cuenta);
     if (!/^[A-Z0-9_]{3,32}$/.test(cuenta)) return json(400, { ok: false, mensaje: 'Cuenta no válida.' });
-    const puede = token ? await rpc('app_puede_ver', { p_cuenta: cuenta, p_modulo: 'compras' }, token, ANON_KEY).catch(() => false) : false;
-    if (puede !== true) return json(403, { ok: false, mensaje: 'No tienes el permiso de Compras en esta cuenta.' });
+    const ver = (modulo: string) => (token ? rpc('app_puede_ver', { p_cuenta: cuenta, p_modulo: modulo }, token, ANON_KEY).catch(() => false) : Promise.resolve(false));
+    const comun = ['estado', 'sincronizar', 'ventas'].includes(b.accion);
+    const puede = (await ver('compras')) === true || (comun && (await ver('inventario')) === true);
+    if (!puede) return json(403, { ok: false, mensaje: comun ? 'No tienes el permiso de Compras ni de Inventario en esta cuenta.' : 'No tienes el permiso de Compras en esta cuenta.' });
 
     const [llaves] = (await rpc('compras_llaves', { p_cuenta: cuenta })) ?? [];
     if (!llaves?.effi) return json(400, { ok: false, mensaje: 'Esa cuenta de Effi no está conectada o está pausada.' });
@@ -390,6 +475,7 @@ Deno.serve(async (req) => {
         return json(200, { ok: true, gemini: !!llaves.gemini, llave_compras: llaves.effi_compras === true, articulos, catalogo: s ?? null });
       }
       case 'sincronizar': return json(200, await sincronizar(effi, cuenta));
+      case 'ventas': return json(200, await ventas(effi, cuenta));
       case 'maestros': return json(200, await maestros(effi));
       case 'proveedores': {
         const texto = txt(b.texto).slice(0, 60);
@@ -407,7 +493,7 @@ Deno.serve(async (req) => {
           if (!/^image\/(jpeg|png|webp|heic|heif)$|^application\/pdf$/.test(f.tipo)) return json(400, { ok: false, mensaje: 'Solo fotos (JPG, PNG, WEBP) o PDF.' });
           if (f.datos.length > MAX_FOTO_BYTES || !/^[A-Za-z0-9+/=]+$/.test(f.datos)) return json(400, { ok: false, mensaje: 'La foto es muy grande o no se pudo leer.' });
         }
-        return json(200, await leer(effi, cuenta, llaves.gemini, fotos));
+        return json(200, await leer(effi, cuenta, llaves.gemini, fotos, b.modo === 'estante' ? 'estante' : 'documento'));
       }
       case 'crear': {
         const usuario = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })

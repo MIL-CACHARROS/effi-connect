@@ -14,11 +14,12 @@ type Maestros = {
   sucursales: Opcion[]; bodegas: (Opcion & { sucursal: Id | null })[]; centros: Opcion[]; formas: Opcion[]; impuestos: Impuesto[];
   usual: { sucursal: Id | null; bodega: Id | null; centro_costos: Id | null; t_forma_pago: Id | null }; avisos: string[];
 };
-type Art = { id: Id; referencia: string | null; descripcion: string; impuestos: Id[]; costo: number | null; puntaje?: number };
+type Art = { id: Id; referencia: string | null; descripcion: string; impuestos: Id[]; costo: number | null; puntaje?: number; stock?: number | null; minimo?: number | null; en_compras?: number | null; u30?: number };
+type Modo = "documento" | "estante";
 type Proveedor = { codigo: Id; nombre: string; nit: string };
-type Linea = { clave: string; leido: string; articulo: Art | null; opciones: Art[]; cantidad: string; costo: string; impuesto: Id | null };
+type Linea = { clave: string; leido: string; articulo: Art | null; opciones: Art[]; cantidad: string; costo: string; impuesto: Id | null; contado: number | null };
 type Lectura = {
-  modelo: string; catalogo: number;
+  modelo: string; modo: Modo; catalogo: number;
   leido: { tipo: string; proveedor: { nombre?: string | null; nit?: string | null } | null; numero: string | null; fecha: string | null; incluye_iva: boolean | null; total: number | null; notas: string | null };
   proveedor: { elegido: Proveedor | null; opciones: Proveedor[] };
   renglones: { leido: { referencia: string | null; descripcion: string; iva: number | null }; cantidad: number; costo: number | null; articulo: Art | null; opciones: Art[] }[];
@@ -30,6 +31,14 @@ const MINI = "w-full min-w-0 rounded-md border border-line bg-panel px-1.5 py-1 
 const BOTON = "inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-semibold hover:border-blue disabled:opacity-50";
 const dinero = (n: number) => n.toLocaleString("es-CO", { maximumFractionDigits: 0 });
 const nuevaClave = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "").slice(0, 24) : `${Date.now()}${Math.random().toString(36).slice(2, 12)}`);
+/** Cuánto pedir: lo que falta para cubrir `cobertura` días de venta (o llegar al mínimo), menos lo que hay y lo ya pedido.
+ *  En el modo estante "lo que hay" es lo que se contó en la foto. null = no se puede calcular (sin artículo). */
+export function sugerido(a: Art | null, cobertura: number, contado: number | null) {
+  if (!a) return null;
+  const meta = Math.max(Math.ceil(((a.u30 ?? 0) * cobertura) / 30), a.minimo ?? 0);
+  const hay = contado ?? a.stock ?? 0;
+  return Math.max(0, Math.ceil(meta - Math.max(hay, 0) - (a.en_compras ?? 0)));
+}
 const numero = (s: string) => { const n = Number(String(s).replace(/\s/g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
 
 async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { ok: boolean; mensaje?: string }> {
@@ -72,9 +81,16 @@ function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Ar
     if (q.length < 2) { setRes([]); return; }
     const t = setTimeout(async () => {
       const filtro = q.split(/\s+/).slice(0, 4).map((w) => `descripcion.ilike.%${w}%`).join(",");
-      const { data } = await createClient().from("inv_articulos").select("id,referencia,descripcion,impuestos,costo_ultimo,costo_promedio")
+      const sb = createClient();
+      const { data } = await sb.from("inv_articulos").select("id,referencia,descripcion,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras")
         .eq("cuenta", cuenta).eq("compras", true).or(`and(${filtro}),referencia.ilike.%${q}%`).limit(12);
-      setRes((data ?? []).map((a) => ({ id: a.id as Id, referencia: a.referencia as string | null, descripcion: a.descripcion as string, impuestos: (a.impuestos as Id[]) ?? [], costo: (a.costo_ultimo ?? a.costo_promedio) as number | null })));
+      const ids = (data ?? []).map((a) => a.id as Id);
+      const { data: v } = ids.length ? await sb.from("inv_ventas").select("articulo,unidades").eq("cuenta", cuenta).eq("dias", 30).in("articulo", ids) : { data: [] };
+      const u30 = new Map((v ?? []).map((x) => [Number(x.articulo), Number(x.unidades)]));
+      setRes((data ?? []).map((a) => ({
+        id: a.id as Id, referencia: a.referencia as string | null, descripcion: a.descripcion as string, impuestos: (a.impuestos as Id[]) ?? [], costo: (a.costo_ultimo ?? a.costo_promedio) as number | null,
+        stock: a.stock_empresa as number | null, minimo: a.stock_minimo as number | null, en_compras: a.stock_en_compras as number | null, u30: u30.get(Number(a.id)) ?? 0,
+      })));
     }, 300);
     return () => clearTimeout(t);
   }, [texto, cuenta]);
@@ -94,8 +110,10 @@ function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Ar
   );
 }
 
-export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; nombre: string }[]; esDueno: boolean }) {
+export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { cuentas: { slug: string; nombre: string }[]; esDueno: boolean; modoInicial?: Modo }) {
   const [cuenta, setCuenta] = useState(cuentas[0]?.slug ?? "");
+  const [modo, setModo] = useState<Modo>(modoInicial);
+  const [cobertura, setCobertura] = useState(30);
   const [estado, setEstado] = useState<Estado | null>(null);
   const [maestros, setMaestros] = useState<Maestros | null>(null);
   const [cargando, setCargando] = useState<string | null>(null);
@@ -122,8 +140,8 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
       if (!vivo) return;
       if (!e.ok) { setError(e.mensaje ?? "No se pudo revisar la cuenta."); return; }
       setEstado(e);
-      const viejo = !e.catalogo?.terminado_en || Date.now() - new Date(e.catalogo.terminado_en).getTime() > 12 * 3600e3;
-      if (viejo) await actualizarCatalogo(() => vivo);
+      // La primera vez se copia el catálogo aquí; después lo mantiene al día el servidor cada pocos minutos.
+      if (!e.catalogo?.terminado_en) await actualizarCatalogo(() => vivo);
       if (!vivo) return;
       setCargando("Leyendo sucursales, bodegas y formas de pago de Effi…");
       const m = await llamar<Maestros>({ accion: "maestros", cuenta });
@@ -167,17 +185,19 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
   async function leer() {
     if (!fotos.length) return;
     setError(null); setResultado(null); setCargando("Leyendo la foto con Gemini… puede tardar hasta un minuto.");
-    const r = await llamar<Lectura>({ accion: "leer", cuenta, fotos: await Promise.all(fotos.map(preparar)) });
+    const r = await llamar<Lectura>({ accion: "leer", cuenta, modo, fotos: await Promise.all(fotos.map(preparar)) });
     setCargando(null);
     if (!r.ok) { setError(r.mensaje ?? "No se pudo leer la foto."); return; }
     setLectura(r);
     setProveedor(r.proveedor.elegido);
     setProvs(r.proveedor.opciones);
     setConIva(r.leido.incluye_iva === true);
-    setCab((c) => ({ ...c, observacion: [r.leido.tipo === "factura" ? "Factura" : r.leido.tipo === "lista" ? "Lista" : "Documento", r.leido.numero, "· leída por foto en Effi Connect"].filter(Boolean).join(" ") }));
+    const estante = r.modo === "estante";
+    setCab((c) => ({ ...c, observacion: estante ? "Reposición por foto del estante · Effi Connect" : [r.leido.tipo === "factura" ? "Factura" : r.leido.tipo === "lista" ? "Lista" : "Documento", r.leido.numero, "· leída por foto en Effi Connect"].filter(Boolean).join(" ") }));
     setLineas(r.renglones.map((x, i) => ({
-      clave: `l${i}`, leido: [x.leido.referencia, x.leido.descripcion].filter(Boolean).join(" · "),
-      articulo: x.articulo, opciones: x.opciones, cantidad: String(x.cantidad),
+      clave: `l${i}`, leido: [x.leido.referencia, x.leido.descripcion].filter(Boolean).join(" · ") + (estante ? ` · se ven ${x.cantidad}` : ""),
+      articulo: x.articulo, opciones: x.opciones, contado: estante ? x.cantidad : null,
+      cantidad: String(estante ? (sugerido(x.articulo, cobertura, x.cantidad) ?? 0) : x.cantidad),
       costo: x.costo != null ? String(x.costo) : x.articulo?.costo != null ? String(Math.round(x.articulo.costo)) : "",
       impuesto: x.articulo ? ivaDe(x.articulo.impuestos) : null,
     })));
@@ -266,7 +286,15 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
 
       {listo && !lectura && (
         <section className="card mb-4 p-4 space-y-3">
-          <p className="text-sm">1. Toma la foto o elige el archivo (hasta 4 fotos si la factura tiene varias hojas).</p>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué vas a fotografiar">
+            {([["documento", "Factura o lista del proveedor"], ["estante", "Estante o bodega (reposición)"]] as const).map(([m, t]) => (
+              <button key={m} role="radio" aria-checked={modo === m} onClick={() => setModo(m)}
+                className={`rounded-full border px-3.5 py-1.5 text-sm ${modo === m ? "border-blue bg-blue/15 text-text font-medium" : "border-line text-muted hover:text-text"}`}>{t}</button>
+            ))}
+          </div>
+          <p className="text-sm">{modo === "estante"
+            ? "1. Toma la foto del estante o de la bodega. El panel cuenta lo que se ve y te sugiere cuánto pedir según lo que vendes. Revisa siempre las cantidades: la IA se puede equivocar al contar."
+            : "1. Toma la foto de la factura, la cotización o la lista del proveedor (hasta 4 fotos si tiene varias hojas)."}</p>
           <input ref={archivo} type="file" accept="image/*,application/pdf" multiple onChange={(e) => setFotos(Array.from(e.target.files ?? []).slice(0, 4))} className="block text-sm" />
           {fotos.length > 0 && <p className="text-xs text-muted">{fotos.map((f) => f.name).join(", ")}</p>}
           <button onClick={leer} disabled={!fotos.length || !!cargando} className="btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50"><Camera size={16} /> Leer la foto</button>
@@ -289,7 +317,7 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
                     <button onClick={buscarProveedores} className={BOTON}>Buscar en Effi</button>
                   </div>
                   {provs.map((p) => <button key={p.codigo} onClick={() => setProveedor(p)} className="block text-left text-sm underline">{p.nombre} · {p.nit}</button>)}
-                  {!provs.length && <p className="text-xs text-amber">No encontré el proveedor en Effi. Búscalo por nombre o NIT. Si no existe, créalo primero en Effi.</p>}
+                  {!provs.length && <p className="text-xs text-amber">{lectura.modo === "estante" ? "Busca el proveedor al que le vas a pedir, por nombre o NIT." : "No encontré el proveedor en Effi. Búscalo por nombre o NIT. Si no existe, créalo primero en Effi."}</p>}
                 </div>
               )}
             </div>
@@ -322,6 +350,7 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
             <table className="w-full min-w-[56rem] text-sm">
               <thead className="text-left text-xs text-muted"><tr>
                 <th className="p-2">En la foto</th><th className="p-2 w-[30%]">Artículo de Effi</th><th className="p-2 w-24">Cantidad</th>
+                <th className="p-2 w-36" title="Stock en Effi, unidades vendidas en 30 días y cuánto conviene pedir">Stock · vende 30 d · sugerido</th>
                 <th className="p-2 w-32">Costo unitario</th><th className="p-2 w-32">IVA</th><th className="p-2 w-28 text-right">Subtotal</th><th className="p-2 w-10" />
               </tr></thead>
               <tbody>
@@ -344,6 +373,15 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
                       )}
                     </td>
                     <td className="p-2"><input inputMode="decimal" value={l.cantidad} onChange={(e) => poner(l.clave, { cantidad: e.target.value })} className={MINI} /></td>
+                    <td className="p-2 text-xs">
+                      {l.articulo ? (() => {
+                        const sg = sugerido(l.articulo, cobertura, l.contado);
+                        return (<>
+                          <span className="num">{l.articulo.stock ?? "—"}</span> · <span className="num">{l.articulo.u30 ?? 0}</span> ·{" "}
+                          <button type="button" onClick={() => poner(l.clave, { cantidad: String(sg ?? 0) })} className="num font-semibold underline" title="Usar esta cantidad">{sg ?? "—"}</button>
+                        </>);
+                      })() : <span className="text-muted">—</span>}
+                    </td>
                     <td className="p-2"><input inputMode="decimal" value={l.costo} onChange={(e) => poner(l.clave, { costo: e.target.value })} className={MINI} placeholder="0" /></td>
                     <td className="p-2">
                       <select value={l.impuesto ?? ""} onChange={(e) => poner(l.clave, { impuesto: e.target.value ? Number(e.target.value) : null })} className={MINI}>
@@ -358,7 +396,15 @@ export function OrdenPorFoto({ cuentas, esDueno }: { cuentas: { slug: string; no
               </tbody>
             </table>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-3">
-              <button onClick={() => setLineas((ls) => [...ls, { clave: `m${Date.now()}`, leido: "", articulo: null, opciones: [], cantidad: "1", costo: "", impuesto: null }])} className={BOTON}><Plus size={14} /> Agregar producto</button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button onClick={() => setLineas((ls) => [...ls, { clave: `m${Date.now()}`, leido: "", articulo: null, opciones: [], cantidad: "1", costo: "", impuesto: null, contado: null }])} className={BOTON}><Plus size={14} /> Agregar producto</button>
+                <button onClick={() => setLineas((ls) => ls.map((l) => (l.articulo ? { ...l, cantidad: String(sugerido(l.articulo, cobertura, l.contado) ?? 0) } : l)))} className={BOTON}>Usar las cantidades sugeridas</button>
+                <button onClick={() => setLineas((ls) => ls.filter((l) => numero(l.cantidad) > 0))} className={BOTON}>Quitar los que quedan en 0</button>
+                <label className="flex items-center gap-1 text-xs text-muted">Sugerido para
+                  <select value={cobertura} onChange={(e) => setCobertura(Number(e.target.value))} className={MINI + " w-auto"}>
+                    {[15, 30, 45, 60, 90].map((d) => <option key={d} value={d}>{d} días</option>)}
+                  </select> de venta</label>
+              </div>
               <p className="text-sm">Subtotal <b className="num">{dinero(calculo.sub)}</b> · Impuestos <b className="num">{dinero(calculo.iva)}</b> · Total <b className="num">{dinero(calculo.total)}</b>
                 {lectura.leido.total != null && <span className="text-muted"> (la foto dice {dinero(lectura.leido.total)})</span>}</p>
             </div>
