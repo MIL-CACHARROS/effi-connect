@@ -316,11 +316,23 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
   };
   const fallas: string[] = [];
   // Pensar poco: leer una factura no lo necesita y responde mucho más rápido. Si el modelo no acepta el ajuste, va sin él.
-  const pedir = (modelo: string, rapido: boolean) => fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
-    body: JSON.stringify(rapido ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } } : cuerpo),
-  });
+  // Cada intento espera máximo 40 s, y todo junto máximo ~110 s (la función se corta a los 150 s).
+  const inicio = Date.now();
+  const pedir = async (modelo: string, rapido: boolean): Promise<Response> => {
+    const queda = 110_000 - (Date.now() - inicio);
+    if (queda < 5000) return new Response('sin tiempo', { status: 504 });
+    try {
+      return await fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
+        body: JSON.stringify(rapido ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } } : cuerpo),
+        signal: AbortSignal.timeout(Math.min(40_000, queda)),
+      });
+    } catch {
+      return new Response('tardó demasiado', { status: 504 });
+    }
+  };
   for (const modelo of MODELOS) {
+    if (Date.now() - inicio > 105_000) break;
     let res = await pedir(modelo, true);
     let t = await res.text();
     if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); }
@@ -338,7 +350,7 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
   }
   console.error('gemini', fallas);
   if (fallas.length && fallas.every((f) => /: (cupo|no disponible)$/.test(f))) throw new Error('Se usó todo el cupo gratis de Gemini por ahora. Espera un minuto y vuelve a intentar.');
-  if (fallas.some((f) => /: 50[03] /.test(f))) throw new Error('Google (Gemini) está muy ocupado en este momento. Espera un minuto y vuelve a intentar.');
+  if (fallas.some((f) => /: 50[034] /.test(f))) throw new Error('Google (Gemini) está muy ocupado en este momento. Espera un minuto y vuelve a intentar.');
   throw new Error(`Gemini no pudo leer la foto (${fallas.join(' | ') || 'sin respuesta'}).`);
 }
 

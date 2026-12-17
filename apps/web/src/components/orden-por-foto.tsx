@@ -101,6 +101,7 @@ export async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { 
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, Authorization: `Bearer ${data.session?.access_token ?? ""}` },
       body: JSON.stringify(cuerpo),
+      signal: AbortSignal.timeout(150_000),
     });
     const j = await res.json().catch(() => ({ ok: false, mensaje: `El servidor respondió ${res.status}` }));
     return res.ok ? j : { ...j, ok: false, mensaje: j.mensaje ?? `El servidor respondió ${res.status}` };
