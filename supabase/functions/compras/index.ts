@@ -31,7 +31,7 @@ const ANON_ENV = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 const EFFI_API = 'https://effi.com.co/api';
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models';
 // Primero el alias del Flash más reciente; si Google no lo sirve, los nombres fijos.
-const MODELOS = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-latest,gemini-3.8-flash,gemini-2.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
+const MODELOS = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-latest,gemini-3.8-flash,gemini-flash-lite-latest,gemini-2.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
 const MIN_GAP_MS = 560; // 120 peticiones/min por API key
 const PAGINAS_POR_TRAMO = 20;
 const MAX_FOTOS = 4;
@@ -324,8 +324,10 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     let res = await pedir(modelo, true);
     let t = await res.text();
     if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); }
+    // Google ocupado: un segundo intento después de una pausa corta, y si no, el siguiente modelo.
+    if (res.status === 503 || res.status === 500) { await sleep(2500); res = await pedir(modelo, true); t = await res.text(); if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); } }
     if (res.status === 404) { fallas.push(`${modelo}: no disponible`); continue; }
-    if (res.status === 429) throw new Error('Gemini dice que se usó todo el cupo gratis por ahora. Espera un minuto y vuelve a intentar.');
+    if (res.status === 429) { fallas.push(`${modelo}: cupo`); continue; } // cada modelo tiene su propio cupo gratis
     if (res.status === 400 && /api.?key/i.test(t)) throw new Error('Gemini no aceptó la llave. Revisa la llave de Gemini en Configuración.');
     if (res.status === 403) throw new Error('Gemini no dejó usar la llave (permiso negado). Revisa la llave de Gemini en Configuración.');
     if (!res.ok) { fallas.push(`${modelo}: ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 160)}`); continue; }
@@ -335,6 +337,8 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     try { return { modelo, datos: JSON.parse(limpio) as Json }; } catch { throw new Error('Gemini respondió algo que no se pudo leer. Intenta con una foto más clara.'); }
   }
   console.error('gemini', fallas);
+  if (fallas.length && fallas.every((f) => /: (cupo|no disponible)$/.test(f))) throw new Error('Se usó todo el cupo gratis de Gemini por ahora. Espera un minuto y vuelve a intentar.');
+  if (fallas.some((f) => /: 50[03] /.test(f))) throw new Error('Google (Gemini) está muy ocupado en este momento. Espera un minuto y vuelve a intentar.');
   throw new Error(`Gemini no pudo leer la foto (${fallas.join(' | ') || 'sin respuesta'}).`);
 }
 
