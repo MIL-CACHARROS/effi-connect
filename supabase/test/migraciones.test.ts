@@ -958,6 +958,7 @@ describe('migraciones de Supabase', () => {
     ]);
     await db.query(`select public.inv_guardar_articulos('INV_GT', $1::jsonb, 1, 1, true)`, [filas]);
     await db.query(`select public.inv_guardar_ventas('INV_GT', 30, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30, total: 600 }])]);
+    await db.query(`select public.inv_guardar_ventas('INV_GT', 90, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 80, total: 1600 }])]);
     await expect(como(dueno, () => db.query(`select public.inv_guardar_ventas('INV_GT', 30, '[]'::jsonb)`))).rejects.toThrow(/permission denied/);
     const tablero = (quien: string) => como(quien, () => db.query<{ t: any }>(`select public.inv_tablero('INV_GT', 30) t`));
     expect((await tablero(otro)).rows[0]!.t).toBeNull();
