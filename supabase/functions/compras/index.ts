@@ -314,7 +314,7 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     contents: [{ role: 'user', parts: [{ text: instrucciones }, ...fotos.map((f) => ({ inline_data: { mime_type: f.tipo, data: f.datos } }))] }],
     generationConfig: { responseMimeType: 'application/json' },
   };
-  let ultimo = '';
+  const fallas: string[] = [];
   // Pensar poco: leer una factura no lo necesita y responde mucho más rápido. Si el modelo no acepta el ajuste, va sin él.
   const pedir = (modelo: string, rapido: boolean) => fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
@@ -324,17 +324,18 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     let res = await pedir(modelo, true);
     let t = await res.text();
     if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); }
-    if (res.status === 404) { ultimo = `El modelo ${modelo} no está disponible.`; continue; }
+    if (res.status === 404) { fallas.push(`${modelo}: no disponible`); continue; }
     if (res.status === 429) throw new Error('Gemini dice que se usó todo el cupo gratis por ahora. Espera un minuto y vuelve a intentar.');
     if (res.status === 400 && /api.?key/i.test(t)) throw new Error('Gemini no aceptó la llave. Revisa la llave de Gemini en Configuración.');
     if (res.status === 403) throw new Error('Gemini no dejó usar la llave (permiso negado). Revisa la llave de Gemini en Configuración.');
-    if (!res.ok) { ultimo = `Gemini respondió ${res.status}: ${t.slice(0, 200)}`; continue; }
+    if (!res.ok) { fallas.push(`${modelo}: ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 160)}`); continue; }
     const j = JSON.parse(t);
     const texto = lista(j?.candidates?.[0]?.content?.parts).map((p) => txt(p.text)).join('');
     const limpio = texto.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
     try { return { modelo, datos: JSON.parse(limpio) as Json }; } catch { throw new Error('Gemini respondió algo que no se pudo leer. Intenta con una foto más clara.'); }
   }
-  throw new Error(ultimo || 'Gemini no respondió.');
+  console.error('gemini', fallas);
+  throw new Error(`Gemini no pudo leer la foto (${fallas.join(' | ') || 'sin respuesta'}).`);
 }
 
 /* ---------- cruzar con Effi ---------- */
