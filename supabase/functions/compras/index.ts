@@ -5,6 +5,7 @@
 //   { accion: "sincronizar", cuenta }   → copia un tramo del catálogo de artículos de Effi (llamar hasta listo=true).
 //   { accion: "maestros", cuenta }      → sucursales, bodegas, centros de costos, formas de pago, impuestos y lo que
 //                                         la cuenta suele usar en sus órdenes de compra.
+//   { accion: "sucursales", cuenta }    → solo las sucursales (para asignarlas a los usuarios).
 //   { accion: "proveedores", cuenta, texto } → busca proveedores en Effi por nombre o NIT.
 //   { accion: "ventas", cuenta }        → unidades vendidas por artículo en 30 y 90 días (para Inventario).
 //   { accion: "leer", cuenta, modo, fotos: [{ tipo, datos }] }
@@ -12,6 +13,8 @@
 //                                         el proveedor en Effi. Modo "estante": Gemini cuenta lo que se ve en el
 //                                         estante o la bodega. Cada renglón se cruza con el catálogo y trae su stock y
 //                                         sus ventas para sugerir cuánto pedir. Devuelve un borrador para revisar.
+//   { accion: "crear_proveedor", cuenta, proveedor: { t_dni, numero, nombre, t_regimen_iva, celular?, email? } }
+//                                       → crea el proveedor en Effi cuando no existe.
 //   { accion: "crear", cuenta, clave, orden }
 //                                       → crea la orden de compra en Effi (orden_c). `clave` hace que repetir no
 //                                         duplique la orden.
@@ -19,6 +22,7 @@
 //   Cron (cabecera x-sync-token, cada 5 min): un tramo del catálogo de cada cuenta y, cada 3 horas, sus ventas.
 //
 // Estado, catálogo y ventas: quien tenga Compras o Inventario. Leer y crear: quien tenga Compras.
+// Si el dueño le limitó las sucursales a la persona, solo ve y usa esas sucursales (y sus bodegas).
 // Las llaves (Gemini y Effi) nunca salen de aquí.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -128,6 +132,14 @@ const idsDe = (x: unknown): number[] => (Array.isArray(x) ? x.map((i) => Number(
 const nombreDe = (r: Json) => txt(r.nombre) || txt(r.descripcion) || txt(r.etiqueta) || `#${txt(r.id)}`;
 
 /* ---------- catálogo de artículos ---------- */
+// Dirección de la foto del artículo en Effi ('' = no tiene). Se busca por nombre de campo para no depender de uno solo.
+function fotoDe(r: Json): string {
+  const url = (v: unknown) => { const t = txt(v); return /^https?:\/\/\S+$/i.test(t) ? t : ''; };
+  for (const k of ['url_foto', 'foto', 'url_imagen', 'imagen', 'foto_url', 'imagen_url']) { const u = url(r[k]); if (u) return u; }
+  for (const [k, v] of Object.entries(r)) if (/foto|imagen|image/i.test(k)) { const u = url(v); if (u) return u; }
+  return '';
+}
+
 function articulo(r: Json) {
   const bodegas = lista(r.lista_stock_bodegas ?? r.stock_bodegas).map((b) => ({
     sucursal: entero(b.sucursal), bodega: entero(b.bodega), nombre_bodega: txt(b.nombre_bodega), nombre_sucursal: txt(b.nombre_sucursal), stock: num(b.stock),
@@ -139,7 +151,7 @@ function articulo(r: Json) {
     compras: String(r.compras ?? '1') !== '0', ventas: String(r.ventas ?? '1') !== '0', gestion_stock: entero(r.gestion_stock),
     stock_empresa: numOnull(r.stock_empresa), stock_minimo: numOnull(r.stock_minimo), stock_en_compras: numOnull(r.stock_empresa_orden_c),
     costo_promedio: numOnull(r.p_costo_promedio), costo_ultimo: numOnull(r.p_costo_ultimo),
-    impuestos: idsDe(r.lista_impuesto ?? r.lista_impuestos ?? r.impuesto), codigos, stock_bodegas: bodegas,
+    impuestos: idsDe(r.lista_impuesto ?? r.lista_impuestos ?? r.impuesto), codigos, stock_bodegas: bodegas, foto: fotoDe(r),
   };
 }
 
@@ -221,7 +233,7 @@ const masComun = <T,>(xs: T[]): T | null => {
   return [...n.values()].sort((a, b) => b.n - a.n)[0]?.v ?? null;
 };
 
-async function maestros(effi: Effi) {
+async function maestros(effi: Effi, permitidas: number[] | null) {
   const avisos: string[] = [];
   const [suc, bod, cc, fp, imp] = [await effi.todo('sucursal'), await effi.todo('bodega'), await effi.todo('centro_costos'), await effi.todo('forma_pago'), await effi.todo('impuesto')];
   for (const [r, n] of [[suc, 'sucursales'], [bod, 'bodegas'], [cc, 'centros de costos'], [fp, 'formas de pago'], [imp, 'impuestos']] as const) {
@@ -236,10 +248,12 @@ async function maestros(effi: Effi) {
     centro_costos: masComun(ordenes.map((o) => entero(o.centro_costos))),
     t_forma_pago: masComun(ordenes.flatMap((o) => lista(o.lista_formas_pago ?? o.formas_pago).map((f) => entero(f.t_forma_pago)))),
   };
+  const deja = (s: number | null) => !permitidas || (s != null && permitidas.includes(s));
+  if (!deja(usual.sucursal)) { usual.sucursal = null; usual.bodega = null; }
   return {
-    ok: true, avisos, usual,
-    sucursales: suc.filas.map((r) => ({ id: entero(r.id), nombre: nombreDe(r) })).filter((x) => x.id != null),
-    bodegas: bod.filas.map((r) => ({ id: entero(r.id), sucursal: entero(r.sucursal), nombre: nombreDe(r) })).filter((x) => x.id != null),
+    ok: true, avisos, usual, limitado: !!permitidas,
+    sucursales: suc.filas.map((r) => ({ id: entero(r.id), nombre: nombreDe(r) })).filter((x) => x.id != null && deja(x.id)),
+    bodegas: bod.filas.map((r) => ({ id: entero(r.id), sucursal: entero(r.sucursal), nombre: nombreDe(r) })).filter((x) => x.id != null && deja(x.sucursal)),
     centros: cc.filas.map((r) => ({ id: entero(r.id), nombre: nombreDe(r) })).filter((x) => x.id != null),
     formas: fp.filas.map((r) => ({ id: entero(r.id), nombre: nombreDe(r) })).filter((x) => x.id != null),
     impuestos: imp.filas.map((r) => ({ id: entero(r.id), nombre: txt(r.etiqueta) || nombreDe(r), tasa: tasa(r) })).filter((x) => x.id != null),
@@ -318,30 +332,42 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
 /* ---------- cruzar con Effi ---------- */
 const normal = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const fichas = (s: string) => normal(s).split(' ').filter((w) => w.length >= 2 || /\d/.test(w));
+// Raíz sencilla en español para que "lápiz" y "LAPICES" o "corrector" y "CORRECTORES" coincidan.
+const raiz = (w: string) => {
+  if (/\d/.test(w) || w.length < 4) return w;
+  let r = w.replace(/(ces)$/, 'z');
+  if (r === w) r = w.length > 5 && /[^aeiou]es$/.test(w) ? w.slice(0, -2) : w.endsWith('s') ? w.slice(0, -1) : w;
+  return r.replace(/z/g, 'c');
+};
+const raices = (s: string) => fichas(s).map(raiz);
 const soloDigitos = (s: string) => s.replace(/\D+/g, '');
 
 type Art = {
   id: number; referencia: string | null; descripcion: string; codigos: string[]; impuestos: number[]; costo_ultimo: number | null; costo_promedio: number | null;
-  stock_empresa: number | null; stock_minimo: number | null; stock_en_compras: number | null; u30?: number; f?: Set<string>;
+  stock_empresa: number | null; stock_minimo: number | null; stock_en_compras: number | null; foto: string | null; u30?: number; f?: Set<string>; fl?: string[];
 };
 
 function candidatos(arts: Art[], r: Json) {
   const ref = normal(txt(r.referencia)), cod = soloDigitos(txt(r.codigo_barras));
-  const fs = fichas(`${txt(r.descripcion)} ${txt(r.referencia)}`);
+  const fs = [...new Set(raices(`${txt(r.descripcion)} ${txt(r.referencia)}`))];
   const puntuados = arts.map((a) => {
     let p = 0;
     if (ref && a.referencia && normal(a.referencia) === ref) p = 1;
     else if (cod.length >= 6 && a.codigos.some((c) => soloDigitos(c) === cod)) p = 1;
     else if (fs.length) {
-      a.f ??= new Set(fichas(`${a.descripcion} ${a.referencia ?? ''}`));
-      const hits = fs.filter((w) => a.f!.has(w)).length;
+      a.f ??= new Set(raices(`${a.descripcion} ${a.referencia ?? ''}`));
+      a.fl ??= [...a.f];
+      // Palabra igual = 1; palabra que empieza igual (4 letras o más) = 0,7.
+      const hits = fs.reduce((t, w) => t + (a.f!.has(w) ? 1 : w.length >= 4 && a.fl!.some((x) => x.startsWith(w) || (x.length >= 4 && w.startsWith(x))) ? 0.7 : 0), 0);
       p = hits / Math.max(fs.length, Math.min(a.f.size, fs.length + 2));
     }
     return { a, p };
-  }).filter((x) => x.p >= 0.25).sort((x, y) => y.p - x.p).slice(0, 5);
+  }).filter((x) => x.p >= 0.25)
+    // A igual parecido, primero lo que se vende y lo que tiene foto.
+    .sort((x, y) => y.p - x.p || (y.a.u30 ?? 0) - (x.a.u30 ?? 0) || Number(!!y.a.foto) - Number(!!x.a.foto)).slice(0, 8);
   return puntuados.map(({ a, p }) => ({
     id: a.id, referencia: a.referencia, descripcion: a.descripcion, impuestos: a.impuestos, costo: a.costo_ultimo ?? a.costo_promedio, puntaje: Math.round(p * 100),
-    stock: a.stock_empresa, minimo: a.stock_minimo, en_compras: a.stock_en_compras, u30: a.u30 ?? 0,
+    stock: a.stock_empresa, minimo: a.stock_minimo, en_compras: a.stock_en_compras, u30: a.u30 ?? 0, foto: a.foto,
   }));
 }
 
@@ -364,7 +390,7 @@ async function buscarProveedor(effi: Effi, p: Json) {
 async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante') {
   const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
   const c = encodeURIComponent(cuenta);
-  const arts = (await tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras`)) as Art[];
+  const arts = (await tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto`)) as Art[];
   const u30 = new Map((await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&select=articulo,unidades`)).map((v) => [Number(v.articulo), num(v.unidades)]));
   for (const a of arts) a.u30 = u30.get(a.id) ?? 0;
   const proveedor = modo === 'estante' ? { elegido: null, opciones: [] } : await buscarProveedor(effi, datos.proveedor ?? {});
@@ -378,6 +404,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
       articulo: elegido, opciones: cands,
     };
   });
+  await completarFotos(effi, cuenta, renglones.flatMap((r) => r.opciones));
   return {
     ok: true, modelo, modo, catalogo: arts.length,
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
@@ -385,8 +412,51 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   };
 }
 
+/** Fotos que la copia del catálogo todavía no trajo: se piden a Effi (pocas, para no demorar) y se guardan. */
+async function completarFotos(effi: Effi, cuenta: string, cands: { id: number; foto: string | null }[]) {
+  const faltan = [...new Set(cands.filter((c) => c.foto == null).map((c) => c.id))].slice(0, 12);
+  const halladas: { id: number; foto: string }[] = [];
+  for (const id of faltan) {
+    const { status, j } = await effi.get('articulo', { id, por_pagina: 1, pagina: 1 }).catch(() => ({ status: 0, j: {} as Json }));
+    if (status !== 200 || j?.ok !== true) continue;
+    const r = lista(j.data)[0];
+    if (r) halladas.push({ id, foto: fotoDe(r) });
+  }
+  if (!halladas.length) return;
+  const por = new Map(halladas.map((h) => [h.id, h.foto]));
+  for (const c of cands) if (por.has(c.id)) c.foto = por.get(c.id)!;
+  await rpc('inv_guardar_fotos', { p_cuenta: cuenta, p_filas: halladas }).catch((e) => console.error('inv_guardar_fotos', e));
+}
+
+/* ---------- crear el proveedor ---------- */
+async function crearProveedor(effi: Effi, p: Json) {
+  const t_dni = entero(p.t_dni), regimen = entero(p.t_regimen_iva);
+  const numero = soloDigitos(txt(p.numero).split('-')[0] ?? '');
+  const nombre = txt(p.nombre).slice(0, 120);
+  if (t_dni == null || ![1, 2, 3, 4].includes(t_dni)) return { ok: false, mensaje: 'Elige el tipo de documento.' };
+  if (numero.length < 5 || numero.length > 15) return { ok: false, mensaje: 'Escribe el NIT o la cédula, solo números (sin dígito de verificación).' };
+  if (nombre.length < 3) return { ok: false, mensaje: 'Escribe el nombre del proveedor.' };
+  if (regimen == null || regimen < 1 || regimen > 5) return { ok: false, mensaje: 'Elige el régimen tributario.' };
+  const cuerpo: Json = { t_dni, numero, nombre, t_regimen_iva: regimen, t_persona: t_dni === 1 ? 2 : 1, observacion: 'Proveedor creado desde Effi Connect (orden por foto)' };
+  const cel = soloDigitos(txt(p.celular));
+  if (cel) { if (cel.length < 8 || cel.length > 15) return { ok: false, mensaje: 'El celular debe tener entre 8 y 15 números.' }; cuerpo.celular = cel; }
+  const email = txt(p.email).slice(0, 255);
+  if (email) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, mensaje: 'El correo no es válido.' }; cuerpo.email = email; }
+  const r = await effi.post('proveedor', cuerpo);
+  if (r.status === 401 || r.status === 403) return { ok: false, mensaje: 'La API key de Effi no tiene permiso para crear proveedores. Pídele al administrador de Effi que le dé ese permiso al usuario de la API key.' };
+  if (!(r.ok || ((r.status === 200 || r.status === 201) && r.j?.ok !== false))) return { ok: false, mensaje: `Effi no dejó crear el proveedor: ${mensajeEffi(r)}` };
+  const d = primero(r.j);
+  let codigo = entero(d?.tercero ?? d?.codigo);
+  if (codigo == null) {
+    const { j } = await effi.get('proveedor', { numero, por_pagina: 5, pagina: 1 });
+    codigo = entero(lista(j?.data)[0]?.tercero ?? lista(j?.data)[0]?.codigo);
+  }
+  if (codigo == null) return { ok: false, mensaje: 'Effi creó el proveedor pero no devolvió su código. Búscalo por el NIT.' };
+  return { ok: true, mensaje: 'Proveedor creado en Effi.', proveedor: { codigo, nombre, nit: numero } };
+}
+
 /* ---------- crear la orden de compra ---------- */
-async function crear(effi: Effi, cuenta: string, usuario: string | null, clave: string, o: Json) {
+async function crear(effi: Effi, cuenta: string, usuario: string | null, clave: string, o: Json, permitidas: number[] | null) {
   const fin = async (ok: boolean, mensaje: string, extra: Json = {}) => {
     await rpc('compras_registrar', { p_cuenta: cuenta, p_usuario: usuario, p_proveedor: txt(o.proveedor_nombre) || txt(o.proveedor), p_ok: ok, p_numero: extra.numero ?? null, p_total: extra.total ?? null, p_mensaje: mensaje, p_detalle: extra.detalle ?? {} })
       .catch((e) => console.error('compras_registrar', e));
@@ -395,6 +465,12 @@ async function crear(effi: Effi, cuenta: string, usuario: string | null, clave: 
   if (!/^[A-Za-z0-9-]{8,30}$/.test(clave)) return { ok: false, mensaje: 'Falta la clave del borrador. Recarga la página.' };
   const sucursal = entero(o.sucursal), bodega = entero(o.bodega), centro = entero(o.centro_costos), proveedor = entero(o.proveedor), forma = entero(o.t_forma_pago);
   if (sucursal == null || bodega == null || centro == null) return { ok: false, mensaje: 'Elige la sucursal, la bodega y el centro de costos.' };
+  if (permitidas && !permitidas.includes(sucursal)) return { ok: false, mensaje: 'No tienes permiso para crear órdenes en esa sucursal.' };
+  if (permitidas) {
+    const bods = await effi.todo('bodega');
+    const b = bods.filas.find((x) => entero(x.id) === bodega);
+    if (!b || entero(b.sucursal) !== sucursal) return { ok: false, mensaje: 'Esa bodega no es de tu sucursal.' };
+  }
   if (proveedor == null) return { ok: false, mensaje: 'Elige el proveedor.' };
   if (forma == null) return { ok: false, mensaje: 'Elige la forma de pago.' };
   const lineas = lista(o.lineas).map((l) => ({ articulo: entero(l.articulo), descripcion: txt(l.descripcion).slice(0, 120), cantidad: num(l.cantidad), precio: num(l.precio), impuestos: idsDe(l.impuestos) }));
@@ -457,13 +533,15 @@ Deno.serve(async (req) => {
     const cuenta = txt(b.cuenta);
     if (!/^[A-Z0-9_]{3,32}$/.test(cuenta)) return json(400, { ok: false, mensaje: 'Cuenta no válida.' });
     const ver = (modulo: string) => (token ? rpc('app_puede_ver', { p_cuenta: cuenta, p_modulo: modulo }, token, ANON_KEY).catch(() => false) : Promise.resolve(false));
-    const comun = ['estado', 'sincronizar', 'ventas'].includes(b.accion);
+    const comun = ['estado', 'sincronizar', 'ventas', 'sucursales'].includes(b.accion);
     const puede = (await ver('compras')) === true || (comun && (await ver('inventario')) === true);
     if (!puede) return json(403, { ok: false, mensaje: comun ? 'No tienes el permiso de Compras ni de Inventario en esta cuenta.' : 'No tienes el permiso de Compras en esta cuenta.' });
 
     const [llaves] = (await rpc('compras_llaves', { p_cuenta: cuenta })) ?? [];
     if (!llaves?.effi) return json(400, { ok: false, mensaje: 'Esa cuenta de Effi no está conectada o está pausada.' });
     const effi = new Effi(llaves.effi);
+    const suc = token ? await rpc('app_sucursales_permitidas', { p_cuenta: cuenta }, token, ANON_KEY).catch(() => null) : null;
+    const permitidas: number[] | null = Array.isArray(suc) && suc.length ? suc.map(Number) : null;
 
     switch (b.accion) {
       case 'estado': {
@@ -476,7 +554,13 @@ Deno.serve(async (req) => {
       }
       case 'sincronizar': return json(200, await sincronizar(effi, cuenta));
       case 'ventas': return json(200, await ventas(effi, cuenta));
-      case 'maestros': return json(200, await maestros(effi));
+      case 'maestros': return json(200, await maestros(effi, permitidas));
+      case 'sucursales': {
+        const r = await effi.todo('sucursal');
+        if (r.negado) return json(200, { ok: false, mensaje: 'La API key no tiene permiso para consultar sucursales en Effi.' });
+        return json(200, { ok: true, sucursales: r.filas.map((x) => ({ id: entero(x.id), nombre: nombreDe(x) })).filter((x) => x.id != null && (!permitidas || permitidas.includes(x.id))) });
+      }
+      case 'crear_proveedor': return json(200, await crearProveedor(effi, b.proveedor ?? {}));
       case 'proveedores': {
         const texto = txt(b.texto).slice(0, 60);
         if (texto.length < 2) return json(200, { ok: true, proveedores: [] });
@@ -498,7 +582,7 @@ Deno.serve(async (req) => {
       case 'crear': {
         const usuario = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
           .then((r) => r.json()).then((u) => u?.email ?? null).catch(() => null);
-        return json(200, await crear(effi, cuenta, usuario, txt(b.clave), b.orden ?? {}));
+        return json(200, await crear(effi, cuenta, usuario, txt(b.clave), b.orden ?? {}, permitidas));
       }
       default: return json(400, { ok: false, mensaje: 'Acción no válida.' });
     }

@@ -971,4 +971,39 @@ describe('migraciones de Supabase', () => {
     expect(t.quietos.map((a: { id: number }) => a.id)).toEqual([2]);
     expect(t.categorias[0].categoria).toBe('Cocina');
   });
+  it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const emp = '00000000-0000-0000-0000-0000000000e5';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'suc@example.com') on conflict (id) do nothing", [dueno, emp]);
+    await db.exec(`
+      insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('SUC_GT', 'Sucursales de prueba', 'tienda', 'GT', 'GTQ', 11) on conflict (slug) do nothing;
+      update public.app_usuarios set rol = 'empleado', activo = true where user_id = '${emp}';
+      insert into public.app_permisos (user_id, cuenta, modulos) values ('${emp}', 'SUC_GT', array['inventario']) on conflict do nothing;
+    `);
+    const filas = JSON.stringify([
+      { id: 1, descripcion: 'Cuaderno', compras: true, gestion_stock: 3, stock_empresa: 10, foto: 'https://example.com/1.jpg',
+        stock_bodegas: [{ sucursal: 1, bodega: 1, nombre_bodega: 'Norte', stock: 0 }, { sucursal: 2, bodega: 2, nombre_bodega: 'Sur', stock: 10 }] },
+    ]);
+    await db.query(`select public.inv_guardar_articulos('SUC_GT', $1::jsonb, 1, 1, true)`, [filas]);
+    await db.query(`select public.inv_guardar_ventas('SUC_GT', 90, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 5, total: 50 }])]);
+    const tablero = (quien: string) => como(quien, () => db.query<{ t: any }>(`select public.inv_tablero('SUC_GT', 30) t`)).then((r) => r.rows[0]!.t);
+    // Sin sucursales marcadas ve todas.
+    expect((await tablero(emp)).resumen.agotados).toBe(0);
+    await expect(como(emp, () => db.query(`select public.app_admin_sucursales($1, 'SUC_GT', array[1])`, [emp]))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.app_admin_sucursales($1, 'SUC_GT', array[1, 1])`, [emp]));
+    const t = await tablero(emp);
+    expect(t.sucursales).toEqual([1]);
+    expect(t.resumen.agotados).toBe(1);
+    expect(t.agotados[0].bodegas.map((b: { nombre_bodega: string }) => b.nombre_bodega)).toEqual(['Norte']);
+    expect(t.agotados[0].foto).toBe('https://example.com/1.jpg');
+    expect(t.por_bodega).toEqual([{ bodega: 'Norte', agotados: 1 }]);
+    // El dueño sigue viendo todo; la lista de usuarios trae las sucursales.
+    expect((await tablero(dueno)).sucursales).toBeNull();
+    const lista = (await como(dueno, () => db.query<{ l: any }>(`select public.app_admin_lista() l`))).rows[0]!.l;
+    const p = lista.usuarios.find((u: { user_id: string }) => u.user_id === emp).permisos.find((x: { cuenta: string }) => x.cuenta === 'SUC_GT');
+    expect(p.sucursales).toEqual([1]);
+    // Una copia nueva sin foto no borra la que ya estaba.
+    await db.query(`select public.inv_guardar_articulos('SUC_GT', $1::jsonb, 1, 1, true)`, [JSON.stringify([{ id: 1, descripcion: 'Cuaderno', stock_bodegas: [] }])]);
+    expect((await db.query<{ foto: string }>(`select foto from public.inv_articulos where cuenta = 'SUC_GT' and id = 1`)).rows[0]!.foto).toBe('https://example.com/1.jpg');
+  });
 });

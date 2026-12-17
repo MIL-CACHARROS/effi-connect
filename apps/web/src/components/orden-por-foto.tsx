@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Image as ImageIcon, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Camera, Image as ImageIcon, Package, Plus, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 // 🧾 Orden de compra por foto: se sube la factura del proveedor o una lista (a mano o impresa), Gemini la lee (función
@@ -12,9 +12,9 @@ type Opcion = { id: Id; nombre: string };
 type Impuesto = Opcion & { tasa: number | null };
 type Maestros = {
   sucursales: Opcion[]; bodegas: (Opcion & { sucursal: Id | null })[]; centros: Opcion[]; formas: Opcion[]; impuestos: Impuesto[];
-  usual: { sucursal: Id | null; bodega: Id | null; centro_costos: Id | null; t_forma_pago: Id | null }; avisos: string[];
+  usual: { sucursal: Id | null; bodega: Id | null; centro_costos: Id | null; t_forma_pago: Id | null }; avisos: string[]; limitado?: boolean;
 };
-type Art = { id: Id; referencia: string | null; descripcion: string; impuestos: Id[]; costo: number | null; puntaje?: number; stock?: number | null; minimo?: number | null; en_compras?: number | null; u30?: number };
+type Art = { id: Id; referencia: string | null; descripcion: string; impuestos: Id[]; costo: number | null; puntaje?: number; stock?: number | null; minimo?: number | null; en_compras?: number | null; u30?: number; foto?: string | null };
 type Modo = "documento" | "estante";
 type Proveedor = { codigo: Id; nombre: string; nit: string };
 type Linea = { clave: string; leido: string; articulo: Art | null; opciones: Art[]; cantidad: string; costo: string; impuesto: Id | null; contado: number | null };
@@ -39,9 +39,62 @@ export function sugerido(a: Art | null, cobertura: number, contado: number | nul
   const hay = contado ?? a.stock ?? 0;
   return Math.max(0, Math.ceil(meta - Math.max(hay, 0) - (a.en_compras ?? 0)));
 }
+/** Foto del artículo como está en Effi (o un recuadro vacío si no tiene). */
+export function FotoArticulo({ url, tam = 56 }: { url?: string | null; tam?: number }) {
+  const [mal, setMal] = useState(false);
+  const caja = { width: tam, height: tam };
+  if (!url || mal) return <span style={caja} className="flex shrink-0 items-center justify-center rounded-md border border-line bg-tint/5 text-muted" title="Sin foto en Effi"><Package size={Math.round(tam / 2.5)} /></span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setMal(true)} style={caja} className="shrink-0 rounded-md border border-line bg-white object-contain" />;
+}
+
+const REGIMENES = [[4, "Régimen ordinario · Responsable de IVA"], [5, "Régimen ordinario · No responsable de IVA"], [3, "Régimen simple"], [2, "Régimen común"], [1, "Régimen simplificado"]] as const;
+
+/** Crear en Effi un proveedor que no existe. Llega con lo que se leyó en la foto. */
+function CrearProveedor({ cuenta, inicial, onCreado, onCerrar }: { cuenta: string; inicial: { nombre?: string | null; nit?: string | null } | null; onCreado: (p: Proveedor) => void; onCerrar: () => void }) {
+  const [f, setF] = useState({ t_dni: "1", numero: (inicial?.nit ?? "").split("-")[0]!.replace(/\D/g, ""), nombre: inicial?.nombre ?? "", t_regimen_iva: "", celular: "", email: "" });
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function crear() {
+    setEnviando(true); setError(null);
+    const r = await llamar<{ proveedor: Proveedor }>({ accion: "crear_proveedor", cuenta, proveedor: { ...f, t_dni: Number(f.t_dni), t_regimen_iva: Number(f.t_regimen_iva) } });
+    setEnviando(false);
+    if (!r.ok) setError(r.mensaje ?? "No se pudo crear."); else onCreado(r.proveedor);
+  }
+  const ok = f.numero.length >= 5 && f.nombre.trim().length >= 3 && !!f.t_regimen_iva;
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-blue/40 bg-blue/[0.05] p-3">
+      <p className="font-semibold">Crear proveedor en Effi</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs text-muted">Tipo de documento
+          <select value={f.t_dni} onChange={(e) => setF({ ...f, t_dni: e.target.value })} className={CAMPO}>
+            <option value="1">NIT</option><option value="2">Cédula de ciudadanía</option><option value="4">Cédula de extranjería</option><option value="3">Pasaporte</option>
+          </select></label>
+        <label className="grid gap-1 text-xs text-muted">Número (sin dígito de verificación)
+          <input inputMode="numeric" value={f.numero} onChange={(e) => setF({ ...f, numero: e.target.value.replace(/\D/g, "") })} className={CAMPO} /></label>
+        <label className="grid gap-1 text-xs text-muted sm:col-span-2">Nombre o razón social
+          <input value={f.nombre} maxLength={120} onChange={(e) => setF({ ...f, nombre: e.target.value })} className={CAMPO} /></label>
+        <label className="grid gap-1 text-xs text-muted sm:col-span-2">Régimen tributario
+          <select value={f.t_regimen_iva} onChange={(e) => setF({ ...f, t_regimen_iva: e.target.value })} className={CAMPO}>
+            <option value="">Elige… (sale en la factura o en el RUT)</option>{REGIMENES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+          </select></label>
+        <label className="grid gap-1 text-xs text-muted">Celular (opcional)
+          <input inputMode="tel" value={f.celular} onChange={(e) => setF({ ...f, celular: e.target.value })} className={CAMPO} /></label>
+        <label className="grid gap-1 text-xs text-muted">Correo (opcional)
+          <input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className={CAMPO} /></label>
+      </div>
+      {error && <p className="text-sm text-red">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={crear} disabled={!ok || enviando} className="btn-primary px-4 py-2 text-sm disabled:opacity-50">{enviando ? "Creando…" : "Crear proveedor"}</button>
+        <button onClick={onCerrar} disabled={enviando} className={BOTON}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
 const numero = (s: string) => { const n = Number(String(s).replace(/\s/g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
 
-async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { ok: boolean; mensaje?: string }> {
+export async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { ok: boolean; mensaje?: string }> {
   const { data } = await createClient().auth.getSession();
   try {
     const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/compras`, {
@@ -82,14 +135,14 @@ function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Ar
     const t = setTimeout(async () => {
       const filtro = q.split(/\s+/).slice(0, 4).map((w) => `descripcion.ilike.%${w}%`).join(",");
       const sb = createClient();
-      const { data } = await sb.from("inv_articulos").select("id,referencia,descripcion,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras")
+      const { data } = await sb.from("inv_articulos").select("id,referencia,descripcion,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto")
         .eq("cuenta", cuenta).eq("compras", true).or(`and(${filtro}),referencia.ilike.%${q}%`).limit(12);
       const ids = (data ?? []).map((a) => a.id as Id);
       const { data: v } = ids.length ? await sb.from("inv_ventas").select("articulo,unidades").eq("cuenta", cuenta).eq("dias", 30).in("articulo", ids) : { data: [] };
       const u30 = new Map((v ?? []).map((x) => [Number(x.articulo), Number(x.unidades)]));
       setRes((data ?? []).map((a) => ({
         id: a.id as Id, referencia: a.referencia as string | null, descripcion: a.descripcion as string, impuestos: (a.impuestos as Id[]) ?? [], costo: (a.costo_ultimo ?? a.costo_promedio) as number | null,
-        stock: a.stock_empresa as number | null, minimo: a.stock_minimo as number | null, en_compras: a.stock_en_compras as number | null, u30: u30.get(Number(a.id)) ?? 0,
+        stock: a.stock_empresa as number | null, minimo: a.stock_minimo as number | null, en_compras: a.stock_en_compras as number | null, u30: u30.get(Number(a.id)) ?? 0, foto: a.foto as string | null,
       })));
     }, 300);
     return () => clearTimeout(t);
@@ -98,10 +151,11 @@ function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Ar
     <div className="mt-1">
       <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Buscar en Effi por nombre o referencia" className={MINI} />
       {res.length > 0 && (
-        <ul className="mt-1 max-h-48 overflow-auto rounded-md border border-line bg-panel text-xs">
+        <ul className="mt-1 max-h-64 overflow-auto rounded-md border border-line bg-panel text-xs">
           {res.map((a) => (
-            <li key={a.id}><button type="button" onClick={() => { onElegir(a); setTexto(""); }} className="w-full px-2 py-1 text-left hover:bg-blue/10">
-              {a.descripcion}{a.referencia ? <span className="text-muted"> · {a.referencia}</span> : null}
+            <li key={a.id}><button type="button" onClick={() => { onElegir(a); setTexto(""); }} className="flex w-full items-center gap-2 px-2 py-1 text-left hover:bg-blue/10">
+              <FotoArticulo url={a.foto} tam={36} />
+              <span>{a.descripcion}{a.referencia ? <span className="text-muted"> · {a.referencia}</span> : null}</span>
             </button></li>
           ))}
         </ul>
@@ -123,6 +177,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   const [proveedor, setProveedor] = useState<Proveedor | null>(null);
   const [buscaProv, setBuscaProv] = useState("");
   const [provs, setProvs] = useState<Proveedor[]>([]);
+  const [nuevoProv, setNuevoProv] = useState(false);
   const [cab, setCab] = useState({ sucursal: "", bodega: "", centro: "", forma: "", entrega: "", observacion: "" });
   const [conIva, setConIva] = useState(false);
   const [lineas, setLineas] = useState<Linea[]>([]);
@@ -175,7 +230,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   }
 
   function reiniciar() {
-    setFotos([]); setLectura(null); setProveedor(null); setProvs([]); setBuscaProv(""); setLineas([]); setResultado(null); setClave(nuevaClave());
+    setFotos([]); setLectura(null); setProveedor(null); setProvs([]); setBuscaProv(""); setNuevoProv(false); setLineas([]); setResultado(null); setClave(nuevaClave());
     setCab((c) => ({ ...c, entrega: "", observacion: "" })); setConIva(false);
     if (archivo.current) archivo.current.value = "";
     if (camara.current) camara.current.value = "";
@@ -255,14 +310,28 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   const articuloDe = (l: Linea) => (
     <>
                       {l.articulo ? (
-                        <p className="text-sm">{l.articulo.descripcion}{l.articulo.referencia ? <span className="text-muted"> · {l.articulo.referencia}</span> : null} <button onClick={() => poner(l.clave, { articulo: null })} className="ml-1 text-xs underline">Cambiar</button></p>
+                        <div className="flex items-center gap-2">
+                          <FotoArticulo url={l.articulo.foto} tam={48} />
+                          <p className="text-sm">{l.articulo.descripcion}{l.articulo.referencia ? <span className="text-muted"> · {l.articulo.referencia}</span> : null} <button onClick={() => poner(l.clave, { articulo: null })} className="ml-1 text-xs underline">Cambiar</button></p>
+                        </div>
                       ) : (
                         <>
                           {l.opciones.length > 0 && (
-                            <select value="" onChange={(e) => { const a = l.opciones.find((o) => String(o.id) === e.target.value); if (a) elegir(l, a); }} className={MINI}>
-                              <option value="">¿Es alguno de estos?</option>
-                              {l.opciones.map((o) => <option key={o.id} value={o.id}>{o.descripcion}{o.referencia ? ` · ${o.referencia}` : ""}</option>)}
-                            </select>
+                            <div>
+                              <p className="mb-1 text-xs font-semibold text-amber">¿Es alguno de estos? Toca el correcto:</p>
+                              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-2 xl:grid-cols-3">
+                                {l.opciones.map((o) => (
+                                  <button key={o.id} type="button" onClick={() => elegir(l, o)} title={o.descripcion}
+                                    className="flex flex-col items-center gap-1 rounded-lg border border-line bg-panel p-1.5 text-center text-[11px] leading-tight hover:border-blue hover:bg-blue/10">
+                                    <FotoArticulo url={o.foto} tam={72} />
+                                    <span className="line-clamp-3">{o.descripcion}</span>
+                                    {o.referencia && <span className="text-muted">{o.referencia}</span>}
+                                    <span className="text-muted">Stock {o.stock ?? "—"} · vende {o.u30 ?? 0}</span>
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="mt-1 text-[11px] text-muted">¿Ninguno? Búscalo aquí abajo:</p>
+                            </div>
                           )}
                           <BuscarArticulo cuenta={cuenta} onElegir={(a) => elegir(l, a)} />
                         </>
@@ -372,10 +441,17 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
                     <button onClick={buscarProveedores} className={BOTON}>Buscar en Effi</button>
                   </div>
                   {provs.map((p) => <button key={p.codigo} onClick={() => setProveedor(p)} className="block text-left text-sm underline">{p.nombre} · {p.nit}</button>)}
-                  {!provs.length && <p className="text-xs text-amber">{lectura.modo === "estante" ? "Busca el proveedor al que le vas a pedir, por nombre o NIT." : "No encontré el proveedor en Effi. Búscalo por nombre o NIT. Si no existe, créalo primero en Effi."}</p>}
+                  {!provs.length && <p className="text-xs text-amber">{lectura.modo === "estante" ? "Busca el proveedor al que le vas a pedir, por nombre o NIT." : "No encontré el proveedor en Effi. Búscalo por nombre o NIT. Si no existe, créalo aquí."}</p>}
+                  {nuevoProv ? (
+                    <CrearProveedor cuenta={cuenta} inicial={lectura.leido.proveedor} onCerrar={() => setNuevoProv(false)}
+                      onCreado={(p) => { setProveedor(p); setNuevoProv(false); }} />
+                  ) : (
+                    <button onClick={() => setNuevoProv(true)} className={BOTON}><UserPlus size={14} /> Crear proveedor en Effi</button>
+                  )}
                 </div>
               )}
             </div>
+            {maestros.limitado && <p className="text-xs text-muted">Solo ves las sucursales que el dueño te asignó.</p>}
             <div className="flex flex-wrap gap-3">
               <label className="grid gap-1 text-xs text-muted">Sucursal
                 <select value={cab.sucursal} onChange={(e) => setCab({ ...cab, sucursal: e.target.value, bodega: "" })} className={CAMPO}>

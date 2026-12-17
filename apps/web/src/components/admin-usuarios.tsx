@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import { MODULOS, ROLES, type Rol } from "@/lib/modulos";
+import { llamar } from "@/components/orden-por-foto";
 
 // Administración de usuarios (solo el dueño). Flujo:
 // 1. La persona abre el link /registro y deja nombre, cédula, correo y clave → queda "pendiente" sin ver nada.
@@ -14,8 +15,9 @@ import { MODULOS, ROLES, type Rol } from "@/lib/modulos";
 //    (cuentas de proveeduría + módulos), o la rechaza.
 // 3. Después puede editar su acceso o desactivarla. Las confirmaciones van en la misma pantalla (el navegador de la
 //    app bloquea las ventanas de confirmación).
+// 4. Con Compras o Inventario se le pueden limitar las sucursales de Effi de cada tienda (sin marcar = todas).
 
-type Permiso = { cuenta: string; modulos: string[] };
+type Permiso = { cuenta: string; modulos: string[]; sucursales?: number[] };
 type UsuarioAdmin = {
   user_id: string; email: string; nombre: string | null; cedula: string | null; rol: Rol; activo: boolean; sociedades: string[];
   creado_en: string; aprobado_por: string | null; aprobado_en: string | null; ultimo_ingreso: string | null; permisos: Permiso[];
@@ -166,7 +168,7 @@ function Acceso({ u, cuentas }: { u: UsuarioAdmin; cuentas: Cuenta[] }) {
   const mods = [...new Set(u.permisos.flatMap((p) => p.modulos))];
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-      {u.permisos.map((p) => <span key={p.cuenta} className="rounded-full border border-line px-2 py-0.5">{bandera(p.cuenta)} {cuentas.find((c) => c.slug === p.cuenta)?.nombre ?? p.cuenta}</span>)}
+      {u.permisos.map((p) => <span key={p.cuenta} className="rounded-full border border-line px-2 py-0.5">{bandera(p.cuenta)} {cuentas.find((c) => c.slug === p.cuenta)?.nombre ?? p.cuenta}{p.sucursales?.length ? ` · ${p.sucursales.length === 1 ? "1 sucursal" : `${p.sucursales.length} sucursales`}` : ""}</span>)}
       <span className="text-muted">· {mods.map((m) => MODULOS.find((x) => x.id === m)?.nombre ?? m).join(", ")}</span>
     </div>
   );
@@ -181,6 +183,8 @@ function Editor({ u, cuentas, sociedades: listaSociedades, nuevo = false, onList
   const [sociedades, setSociedades] = useState<string[]>(u.sociedades ?? []);
   const [sel, setSel] = useState<string[]>(u.permisos.map((p) => p.cuenta));
   const [modulos, setModulos] = useState<string[]>([...new Set(u.permisos.flatMap((p) => p.modulos))]);
+  const [sucs, setSucs] = useState<Record<string, number[]>>(Object.fromEntries(u.permisos.map((p) => [p.cuenta, p.sucursales ?? []])));
+  const conSucursales = modulos.includes("compras") || modulos.includes("inventario");
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [rechazar, setRechazar] = useState(false);
@@ -196,12 +200,20 @@ function Editor({ u, cuentas, sociedades: listaSociedades, nuevo = false, onList
 
   async function guardar() {
     setGuardando(true); setError(null);
-    const { error: e } = await createClient().rpc("app_admin_guardar", {
+    const sb = createClient();
+    const elegidas = rol === "socio" ? [] : sel.filter((s) => cuentas.find((c) => c.slug === s)?.tipo === tipo);
+    const { error: e } = await sb.rpc("app_admin_guardar", {
       p_user_id: u.user_id, p_rol: rol, p_sociedades: rol === "socio" ? sociedades : [],
-      p_cuentas: rol === "socio" ? [] : sel.filter((s) => cuentas.find((c) => c.slug === s)?.tipo === tipo), p_modulos: rol === "socio" ? [] : modulos,
+      p_cuentas: elegidas, p_modulos: rol === "socio" ? [] : modulos,
     });
+    // Sucursales de cada tienda (solo cuentan para Compras e Inventario; vacío = todas).
+    let e2: { message: string } | null = null;
+    for (const c of e ? [] : elegidas) {
+      const { error } = await sb.rpc("app_admin_sucursales", { p_user_id: u.user_id, p_cuenta: c, p_sucursales: conSucursales ? sucs[c] ?? [] : [] });
+      if (error) { e2 = error; break; }
+    }
     setGuardando(false);
-    if (e) setError(e.message); else onListo();
+    if (e || e2) setError((e ?? e2)!.message); else onListo();
   }
   async function hacerRechazo() {
     setGuardando(true); setError(null);
@@ -266,7 +278,18 @@ function Editor({ u, cuentas, sociedades: listaSociedades, nuevo = false, onList
                 </button>
               ))}
             </div>
+            <p className="mt-1.5 text-[11px] text-muted">Solo ve y usa lo que marques aquí. Las demás pantallas no le aparecen y, si abre su dirección, el panel no lo deja entrar.</p>
           </div>
+          {conSucursales && sel.filter((s) => cuentas.find((c) => c.slug === s)?.tipo === tipo).length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11px] uppercase tracking-widest font-mono text-muted">4. Sucursales (Compras e Inventario)</div>
+              <p className="mb-2 text-[11px] text-muted">Marca a qué sucursales de Effi tiene permiso. Si no marcas ninguna, puede usar todas.</p>
+              {sel.filter((s) => cuentas.find((c) => c.slug === s)?.tipo === tipo).map((slug) => (
+                <Sucursales key={slug} cuenta={cuentas.find((c) => c.slug === slug)!} elegidas={sucs[slug] ?? []}
+                  onCambio={(xs) => setSucs((m) => ({ ...m, [slug]: xs }))} chip={chip} />
+              ))}
+            </div>
+          )}
         </>
       )}
 
@@ -285,6 +308,34 @@ function Editor({ u, cuentas, sociedades: listaSociedades, nuevo = false, onList
           <button onClick={() => setRechazar(true)} className="rounded-full border border-red/40 px-4 py-2 text-sm font-semibold text-red hover:bg-red/10">Rechazar</button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// Sucursales de Effi de una tienda: se leen de Effi al abrir el editor.
+function Sucursales({ cuenta, elegidas, onCambio, chip }: { cuenta: Cuenta; elegidas: number[]; onCambio: (xs: number[]) => void; chip: (on: boolean) => string }) {
+  const [lista, setLista] = useState<{ id: number; nombre: string }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    llamar<{ sucursales: { id: number; nombre: string }[] }>({ accion: "sucursales", cuenta: cuenta.slug }).then((r) => {
+      if (!vivo) return;
+      if (r.ok) setLista(r.sucursales); else setError(r.mensaje ?? "No se pudieron leer las sucursales de Effi.");
+    });
+    return () => { vivo = false; };
+  }, [cuenta.slug]);
+  return (
+    <div className="mb-2">
+      <div className="mb-1 text-xs text-muted">{bandera(cuenta.slug)} {cuenta.nombre} · {elegidas.length ? `${elegidas.length} marcada${elegidas.length === 1 ? "" : "s"}` : "todas"}</div>
+      {error ? <p className="text-xs text-red">{error}</p> : !lista ? <p className="text-xs text-muted">Leyendo las sucursales de Effi…</p> : (
+        <div className="flex flex-wrap gap-2">
+          {lista.map((s) => (
+            <button key={s.id} type="button" onClick={() => onCambio(elegidas.includes(s.id) ? elegidas.filter((x) => x !== s.id) : [...elegidas, s.id])} className={chip(elegidas.includes(s.id))}>
+              {elegidas.includes(s.id) ? "✓ " : ""}{s.nombre}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -335,7 +386,7 @@ function Manual() {
         <ul className="space-y-1 text-muted">
           <li><b className="text-text">Dueño (tú):</b> ve todas las sociedades, la proveeduría y administra usuarios, cargas y el Agente.</li>
           <li><b className="text-text">Socio:</b> entra a su sociedad completa (todas sus tiendas y todos los módulos). Si se conecta una tienda nueva de su sociedad, la ve sola.</li>
-          <li><b className="text-text">Empleado:</b> solo las tiendas y los módulos que marques (por ejemplo, Disponible en oficina de Colombia).</li>
+          <li><b className="text-text">Empleado:</b> solo las tiendas y los módulos que marques (por ejemplo, Disponible en oficina de Colombia). Con Compras o Inventario también puedes marcar sus sucursales.</li>
           <li><b className="text-text">Proveeduría:</b> solo las cuentas de proveeduría que marques, con sus módulos.</li>
         </ul>
         <p className="text-xs text-muted">Los países nunca se mezclan: cada persona solo ve los países de las tiendas que tiene asignadas.</p>

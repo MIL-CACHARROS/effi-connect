@@ -14,6 +14,7 @@ type Repo = { id: number; referencia: string | null; descripcion: string; catego
 type Categoria = { categoria: string; articulos: number; u30: number; t30: number; u90: number; t90: number; stock: number; valor_stock: number; dias_inventario: number | null; quietos: number; agotados: number };
 type Tablero = {
   actualizado: { articulos: string | null; ventas: string | null };
+  sucursales?: number[] | null;
   resumen: { articulos: number; agotados: number; bajo_minimo: number; valor_stock: number | null; quietos: number };
   agotados: Agotado[]; por_bodega: { bodega: string; agotados: number }[]; reposicion: Repo[]; categorias: Categoria[];
   rapidos: { id: number; descripcion: string; categoria: string | null; u30: number; t30: number; stock: number; dias: number | null }[];
@@ -112,6 +113,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
         <label className="grid gap-1 text-xs text-muted">Buscar<input value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Producto, referencia o categoría" className={CAMPO} /></label>
         <button onClick={actualizar} disabled={!!cargando} className={BOTON}><RefreshCw size={14} /> Actualizar desde Effi</button>
         {t && <p className="text-xs text-muted">Artículos: {fecha(t.actualizado.articulos)} · Ventas: {fecha(t.actualizado.ventas)}</p>}
+        {t?.sucursales && <p className="text-xs text-muted">El stock es solo el de tus sucursales (las ventas son de toda la empresa).</p>}
       </section>
       {cargando && <p className="card mb-4 p-3 text-sm text-muted">{cargando}</p>}
       {error && <p className="card mb-4 border-l-4 border-l-red p-3 text-sm">{error}</p>}
