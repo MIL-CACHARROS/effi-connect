@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Camera, Image as ImageIcon, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 // 🧾 Orden de compra por foto: se sube la factura del proveedor o una lista (a mano o impresa), Gemini la lee (función
@@ -129,6 +129,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   const [clave, setClave] = useState(nuevaClave);
   const [resultado, setResultado] = useState<{ ok: boolean; mensaje: string } | null>(null);
   const archivo = useRef<HTMLInputElement>(null);
+  const camara = useRef<HTMLInputElement>(null);
 
   // Al elegir la cuenta: estado, catálogo (si hace falta) y maestros de Effi.
   useEffect(() => {
@@ -177,6 +178,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     setFotos([]); setLectura(null); setProveedor(null); setProvs([]); setBuscaProv(""); setLineas([]); setResultado(null); setClave(nuevaClave());
     setCab((c) => ({ ...c, entrega: "", observacion: "" })); setConIva(false);
     if (archivo.current) archivo.current.value = "";
+    if (camara.current) camara.current.value = "";
   }
 
   const ivaDe = (ids: Id[]) => (maestros?.impuestos.find((i) => ids.includes(i.id))?.id ?? null);
@@ -249,6 +251,45 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     setResultado({ ok: r.ok, mensaje: r.mensaje ?? (r.ok ? "Orden creada." : "No se pudo crear.") });
   }
 
+  // Partes de cada renglón: las usan la tabla (computador) y las tarjetas (celular).
+  const articuloDe = (l: Linea) => (
+    <>
+                      {l.articulo ? (
+                        <p className="text-sm">{l.articulo.descripcion}{l.articulo.referencia ? <span className="text-muted"> · {l.articulo.referencia}</span> : null} <button onClick={() => poner(l.clave, { articulo: null })} className="ml-1 text-xs underline">Cambiar</button></p>
+                      ) : (
+                        <>
+                          {l.opciones.length > 0 && (
+                            <select value="" onChange={(e) => { const a = l.opciones.find((o) => String(o.id) === e.target.value); if (a) elegir(l, a); }} className={MINI}>
+                              <option value="">¿Es alguno de estos?</option>
+                              {l.opciones.map((o) => <option key={o.id} value={o.id}>{o.descripcion}{o.referencia ? ` · ${o.referencia}` : ""}</option>)}
+                            </select>
+                          )}
+                          <BuscarArticulo cuenta={cuenta} onElegir={(a) => elegir(l, a)} />
+                        </>
+                      )}
+    </>
+  );
+  const sugeridoDe = (l: Linea) => (
+    <>
+                      {l.articulo ? (() => {
+                        const sg = sugerido(l.articulo, cobertura, l.contado);
+                        return (<>
+                          <span className="num">{l.articulo.stock ?? "—"}</span> · <span className="num">{l.articulo.u30 ?? 0}</span> ·{" "}
+                          <button type="button" onClick={() => poner(l.clave, { cantidad: String(sg ?? 0) })} className="num font-semibold underline" title="Usar esta cantidad">{sg ?? "—"}</button>
+                        </>);
+                      })() : <span className="text-muted">—</span>}
+    </>
+  );
+  const cantidadDe = (l: Linea) => <input inputMode="decimal" value={l.cantidad} onChange={(e) => poner(l.clave, { cantidad: e.target.value })} className={MINI} aria-label="Cantidad" />;
+  const costoDe = (l: Linea) => <input inputMode="decimal" value={l.costo} onChange={(e) => poner(l.clave, { costo: e.target.value })} className={MINI} placeholder="0" aria-label="Costo unitario" />;
+  const ivaSelect = (l: Linea) => (
+    <select value={l.impuesto ?? ""} onChange={(e) => poner(l.clave, { impuesto: e.target.value ? Number(e.target.value) : null })} className={MINI} aria-label="IVA">
+      <option value="">Sin impuesto</option>
+      {(maestros?.impuestos ?? []).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+    </select>
+  );
+  const quitarDe = (l: Linea) => <button onClick={() => setLineas((ls) => ls.filter((x) => x.clave !== l.clave))} aria-label="Quitar producto" className="text-muted hover:text-red"><Trash2 size={16} /></button>;
+
   const cabecera = (
     <div className="pt-8 mb-5">
       <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight">🧾 Orden de compra por foto</h1>
@@ -295,9 +336,23 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
           <p className="text-sm">{modo === "estante"
             ? "1. Toma la foto del estante o de la bodega. El panel cuenta lo que se ve y te sugiere cuánto pedir según lo que vendes. Revisa siempre las cantidades: la IA se puede equivocar al contar."
             : "1. Toma la foto de la factura, la cotización o la lista del proveedor (hasta 4 fotos si tiene varias hojas)."}</p>
-          <input ref={archivo} type="file" accept="image/*,application/pdf" multiple onChange={(e) => setFotos(Array.from(e.target.files ?? []).slice(0, 4))} className="block text-sm" />
-          {fotos.length > 0 && <p className="text-xs text-muted">{fotos.map((f) => f.name).join(", ")}</p>}
-          <button onClick={leer} disabled={!fotos.length || !!cargando} className="btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50"><Camera size={16} /> Leer la foto</button>
+          <div className="grid gap-2 sm:flex sm:flex-wrap">
+            {/* La cámara del celular se abre directo; cada foto se suma (hasta 4, para facturas de varias hojas). */}
+            <label className="btn-primary inline-flex cursor-pointer items-center justify-center gap-2 px-5 py-3 text-base font-semibold">
+              <Camera size={20} /> {fotos.length ? "Tomar otra foto" : "Tomar foto"}
+              <input ref={camara} type="file" accept="image/*" capture="environment" className="sr-only"
+                onChange={(e) => { const f = Array.from(e.target.files ?? []); setFotos((xs) => [...xs, ...f].slice(0, 4)); e.target.value = ""; }} />
+            </label>
+            <label className={`${BOTON} cursor-pointer justify-center py-3`}>
+              <ImageIcon size={16} /> Elegir de la galería o un archivo
+              <input ref={archivo} type="file" accept="image/*,application/pdf" multiple className="sr-only"
+                onChange={(e) => { const f = Array.from(e.target.files ?? []); setFotos((xs) => [...xs, ...f].slice(0, 4)); e.target.value = ""; }} />
+            </label>
+          </div>
+          {fotos.length > 0 && (
+            <p className="text-sm">📎 {fotos.length === 1 ? "1 foto lista" : `${fotos.length} fotos listas`} <button onClick={() => setFotos([])} className="ml-2 text-xs underline">Quitar</button></p>
+          )}
+          <button onClick={leer} disabled={!fotos.length || !!cargando} className={`${BOTON} w-full justify-center py-3 text-base sm:w-auto`}>2. Leer {fotos.length > 1 ? "las fotos" : "la foto"}</button>
         </section>
       )}
 
@@ -346,8 +401,27 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={conIva} onChange={(e) => setConIva(e.target.checked)} /> Los costos de la foto ya incluyen IVA (el panel se lo quita a cada producto)</label>
           </section>
 
+          <div className="mb-3 space-y-3 md:hidden">
+            {lineas.map((l, i) => (
+              <div key={l.clave} className="card space-y-2 p-3 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs text-muted">{l.leido ? `En la foto: ${l.leido}` : "Agregado a mano"}</p>
+                  {quitarDe(l)}
+                </div>
+                <div>{articuloDe(l)}</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="grid gap-1 text-xs text-muted">Cantidad{cantidadDe(l)}</label>
+                  <label className="grid gap-1 text-xs text-muted">Costo unitario{costoDe(l)}</label>
+                  <label className="grid gap-1 text-xs text-muted">IVA{ivaSelect(l)}</label>
+                  <div className="grid gap-1 text-xs text-muted">Subtotal<span className="num py-1 text-sm text-text">{dinero(calculo.filas[i]?.base ?? 0)}</span></div>
+                </div>
+                {l.articulo && <p className="text-xs text-muted">Stock · vende 30 días · sugerido: {sugeridoDe(l)}</p>}
+              </div>
+            ))}
+          </div>
+
           <section className="card mb-4 overflow-x-auto p-0">
-            <table className="w-full min-w-[56rem] text-sm">
+            <table className="hidden w-full min-w-[56rem] text-sm md:table">
               <thead className="text-left text-xs text-muted"><tr>
                 <th className="p-2">En la foto</th><th className="p-2 w-[30%]">Artículo de Effi</th><th className="p-2 w-24">Cantidad</th>
                 <th className="p-2 w-36" title="Stock en Effi, unidades vendidas en 30 días y cuánto conviene pedir">Stock · vende 30 d · sugerido</th>
@@ -357,45 +431,18 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
                 {lineas.map((l, i) => (
                   <tr key={l.clave} className="border-t border-line align-top">
                     <td className="p-2 text-xs">{l.leido || <span className="text-muted">Agregado a mano</span>}</td>
-                    <td className="p-2">
-                      {l.articulo ? (
-                        <p className="text-sm">{l.articulo.descripcion}{l.articulo.referencia ? <span className="text-muted"> · {l.articulo.referencia}</span> : null} <button onClick={() => poner(l.clave, { articulo: null })} className="ml-1 text-xs underline">Cambiar</button></p>
-                      ) : (
-                        <>
-                          {l.opciones.length > 0 && (
-                            <select value="" onChange={(e) => { const a = l.opciones.find((o) => String(o.id) === e.target.value); if (a) elegir(l, a); }} className={MINI}>
-                              <option value="">¿Es alguno de estos?</option>
-                              {l.opciones.map((o) => <option key={o.id} value={o.id}>{o.descripcion}{o.referencia ? ` · ${o.referencia}` : ""}</option>)}
-                            </select>
-                          )}
-                          <BuscarArticulo cuenta={cuenta} onElegir={(a) => elegir(l, a)} />
-                        </>
-                      )}
-                    </td>
-                    <td className="p-2"><input inputMode="decimal" value={l.cantidad} onChange={(e) => poner(l.clave, { cantidad: e.target.value })} className={MINI} /></td>
-                    <td className="p-2 text-xs">
-                      {l.articulo ? (() => {
-                        const sg = sugerido(l.articulo, cobertura, l.contado);
-                        return (<>
-                          <span className="num">{l.articulo.stock ?? "—"}</span> · <span className="num">{l.articulo.u30 ?? 0}</span> ·{" "}
-                          <button type="button" onClick={() => poner(l.clave, { cantidad: String(sg ?? 0) })} className="num font-semibold underline" title="Usar esta cantidad">{sg ?? "—"}</button>
-                        </>);
-                      })() : <span className="text-muted">—</span>}
-                    </td>
-                    <td className="p-2"><input inputMode="decimal" value={l.costo} onChange={(e) => poner(l.clave, { costo: e.target.value })} className={MINI} placeholder="0" /></td>
-                    <td className="p-2">
-                      <select value={l.impuesto ?? ""} onChange={(e) => poner(l.clave, { impuesto: e.target.value ? Number(e.target.value) : null })} className={MINI}>
-                        <option value="">Sin impuesto</option>
-                        {maestros.impuestos.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-                      </select>
-                    </td>
+                    <td className="p-2">{articuloDe(l)}</td>
+                    <td className="p-2">{cantidadDe(l)}</td>
+                    <td className="p-2 text-xs">{sugeridoDe(l)}</td>
+                    <td className="p-2">{costoDe(l)}</td>
+                    <td className="p-2">{ivaSelect(l)}</td>
                     <td className="p-2 text-right num">{dinero(calculo.filas[i]?.base ?? 0)}</td>
-                    <td className="p-2"><button onClick={() => setLineas((ls) => ls.filter((x) => x.clave !== l.clave))} aria-label="Quitar renglón" className="text-muted hover:text-red"><Trash2 size={16} /></button></td>
+                    <td className="p-2">{quitarDe(l)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-line p-3 md:border-t">
               <div className="flex flex-wrap items-center gap-2">
                 <button onClick={() => setLineas((ls) => [...ls, { clave: `m${Date.now()}`, leido: "", articulo: null, opciones: [], cantidad: "1", costo: "", impuesto: null, contado: null }])} className={BOTON}><Plus size={14} /> Agregar producto</button>
                 <button onClick={() => setLineas((ls) => ls.map((l) => (l.articulo ? { ...l, cantidad: String(sugerido(l.articulo, cobertura, l.contado) ?? 0) } : l)))} className={BOTON}>Usar las cantidades sugeridas</button>
