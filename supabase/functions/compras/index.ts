@@ -397,10 +397,15 @@ async function buscarProveedor(effi: Effi, p: Json) {
 }
 
 async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante') {
-  const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
+  const t0 = Date.now();
   const c = encodeURIComponent(cuenta);
-  const arts = (await tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto`)) as Art[];
-  const u30 = new Map((await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&select=articulo,unidades`)).map((v) => [Number(v.articulo), num(v.unidades)]));
+  // Gemini y la lectura del catálogo van al mismo tiempo.
+  const [{ modelo, datos, segundos }, arts, ventas30] = await Promise.all([
+    gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES).then((g) => ({ ...g, segundos: (Date.now() - t0) / 1000 })),
+    tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto`) as Promise<Art[]>,
+    tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&select=articulo,unidades`),
+  ]);
+  const u30 = new Map(ventas30.map((v) => [Number(v.articulo), num(v.unidades)]));
   for (const a of arts) a.u30 = u30.get(a.id) ?? 0;
   const proveedor = modo === 'estante' ? { elegido: null, opciones: [] } : await buscarProveedor(effi, datos.proveedor ?? {});
   const renglones = lista(datos.renglones).slice(0, 200).map((r) => {
@@ -414,7 +419,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
     };
   });
   return {
-    ok: true, modelo, modo, catalogo: arts.length,
+    ok: true, modelo, modo, catalogo: arts.length, tiempos: { gemini: segundos, total: (Date.now() - t0) / 1000 },
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
     proveedor, renglones,
   };
