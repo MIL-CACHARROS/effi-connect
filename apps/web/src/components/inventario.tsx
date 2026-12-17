@@ -69,7 +69,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
 
   async function actualizar() {
     setError(null);
-    if (!t?.actualizado.articulos) {
+    if (!t?.resumen.articulos) {
       for (let i = 0; i < 100; i++) {
         const r = await llamar({ accion: "sincronizar", cuenta });
         if (!r.ok) { setError(r.mensaje ?? "No se pudieron copiar los artículos."); setCargando(null); return; }

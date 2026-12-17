@@ -141,7 +141,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
       if (!e.ok) { setError(e.mensaje ?? "No se pudo revisar la cuenta."); return; }
       setEstado(e);
       // La primera vez se copia el catálogo aquí; después lo mantiene al día el servidor cada pocos minutos.
-      if (!e.catalogo?.terminado_en) await actualizarCatalogo(() => vivo);
+      if (!e.articulos) await actualizarCatalogo(() => vivo);
       if (!vivo) return;
       setCargando("Leyendo sucursales, bodegas y formas de pago de Effi…");
       const m = await llamar<Maestros>({ accion: "maestros", cuenta });
