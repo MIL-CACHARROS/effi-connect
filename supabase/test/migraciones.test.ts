@@ -916,4 +916,33 @@ describe('migraciones de Supabase', () => {
     expect((await como(otro, ver)).rows).toHaveLength(0);
     await expect(como(dueno, () => db.query(`select public.ped_registrar($1, null, 'remision', 1, 1, null, true, null, null)`, [cuenta]))).rejects.toThrow(/permission denied/);
   });
+  it('compras por foto: llaves solo del dueño, nunca se devuelven, y el catálogo lo escribe el servidor', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'sin@example.com') on conflict (id) do nothing", [dueno, otro]);
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('COMPRAS_GT', 'Compras de prueba', 'tienda', 'GT', 'GTQ', 9) on conflict (slug) do nothing`);
+    const cuenta = 'COMPRAS_GT';
+    const LLAVE = 'llave-de-prueba-0123456789-abcdef';
+    await expect(como(otro, () => db.query(`select public.app_config_guardar_gemini($1)`, [LLAVE]))).rejects.toThrow(/Solo el dueño/);
+    expect((await como(otro, () => db.query<{ d: unknown }>(`select public.app_config_compras_estado() d`))).rows[0]!.d).toBeNull();
+    await como(dueno, () => db.query(`select public.app_config_guardar_gemini($1)`, [LLAVE]));
+    await como(dueno, () => db.query(`select public.app_config_guardar_llave_compras($1, $2)`, [cuenta, LLAVE]));
+    await expect(como(dueno, () => db.query(`select public.app_config_guardar_gemini('corta')`))).rejects.toThrow(/incompleta/);
+    const est = (await como(dueno, () => db.query<{ d: string }>(`select public.app_config_compras_estado()::text d`))).rows[0]!.d;
+    expect(est).not.toContain(LLAVE);
+    expect(JSON.parse(est).gemini).toBe(true);
+    for (const f of ['compras_llaves(text)', 'compras_registrar(text, text, text, boolean, text, numeric, text, jsonb)', 'inv_guardar_articulos(text, jsonb, int, int, boolean)']) {
+      const r = await db.query<{ a: boolean; b: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a, has_function_privilege('anon', 'public.${f}', 'execute') b`);
+      expect(r.rows[0]).toEqual({ a: false, b: false });
+    }
+    const filas = JSON.stringify([{ id: 7, referencia: 'R7', descripcion: 'Taza blanca', compras: true, impuestos: [1], codigos: [], stock_bodegas: [] }]);
+    await db.query(`select public.inv_guardar_articulos($1, $2::jsonb, 1, 1, true)`, [cuenta, filas]);
+    const ver = () => db.query(`select id from public.inv_articulos where cuenta = '${cuenta}'`);
+    expect((await como(dueno, ver)).rows).toHaveLength(1);
+    expect((await como(otro, ver)).rows).toHaveLength(0);
+    const llaves = (await db.query<{ gemini: string; effi_compras: boolean }>(`select * from public.compras_llaves($1)`, [cuenta])).rows[0];
+    if (llaves) { expect(llaves.gemini).toBe(LLAVE); expect(llaves.effi_compras).toBe(true); }
+    await como(dueno, () => db.query(`select public.app_config_guardar_llave_compras($1, '')`, [cuenta]));
+    expect((await db.query(`select 1 from vault.secrets where name = $1`, [`effi_api_key_compras_${cuenta}`])).rows).toHaveLength(0);
+  });
 });

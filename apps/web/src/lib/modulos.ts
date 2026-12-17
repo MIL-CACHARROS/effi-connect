@@ -10,6 +10,7 @@ export const MODULOS = [
   { id: "dinero", nombre: "Dinero", detalle: "Wallet y PyG, Wallet en vivo y guías sin liquidar", rutas: ["/dinero", "/wallet-en-vivo", "/sin-liquidar"] },
   { id: "automatizacion", nombre: "Agente", detalle: "Órdenes de venta y novedades del agente", rutas: ["/agente"] },
   { id: "proveeduria", nombre: "Proveeduría", detalle: "Tablero de la proveeduría: ventas a las tiendas, inventario, compras y cartera", rutas: ["/proveeduria"] },
+  { id: "compras", nombre: "Compras", detalle: "Orden de compra por foto: la factura o la lista se vuelve orden de compra en Effi", rutas: ["/compras"] },
   { id: "fidelizacion", nombre: "Fidelización", detalle: "Bonificaciones, cumpleaños y volumen de envíos de los clientes fidelizados", rutas: ["/fidelizacion"] },
 ] as const;
 export type ModuloId = (typeof MODULOS)[number]["id"];

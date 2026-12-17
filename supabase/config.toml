@@ -8,6 +8,10 @@ verify_jwt = false
 [functions.auto-vigilancia]
 verify_jwt = false
 
+# compras valida ella misma la sesión y el permiso de Compras.
+[functions.compras]
+verify_jwt = false
+
 # conciliacion valida ella misma la sesión del dueño.
 [functions.conciliacion]
 verify_jwt = false
