@@ -396,20 +396,51 @@ async function buscarProveedor(effi: Effi, p: Json) {
   return { elegido: xs.length === 1 ? xs[0] : null, opciones: xs };
 }
 
+const SELECT_ART = 'id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto';
+const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'para', 'por', 'und', 'unid', 'unidad', 'unidades', 'x', 'y', 'en', 'un', 'una']);
+
+/** Artículos de Effi que se parecen a un renglón: se buscan en la base (no se carga el catálogo entero). */
+async function parecidos(cuenta: string, r: Json): Promise<Art[]> {
+  const base = `inv_articulos?cuenta=eq.${encodeURIComponent(cuenta)}&compras=is.true&select=${SELECT_ART}`;
+  const leer1 = async (filtro: string, limite: number): Promise<Art[]> => {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${base}&${filtro}&limit=${limite}`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } });
+    if (!res.ok) throw new Error(`Búsqueda HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return res.json();
+  };
+  const out = new Map<number, Art>();
+  const sumar = (xs: Art[]) => { for (const a of xs) out.set(a.id, a); };
+  const ref = txt(r.referencia).replace(/[^A-Za-z0-9-]/g, ''), cod = soloDigitos(txt(r.codigo_barras));
+  if (ref.length >= 3) sumar(await leer1(`referencia=ilike.${encodeURIComponent(ref)}`, 5));
+  if (cod.length >= 6) sumar(await leer1(`codigos=cs.${encodeURIComponent(`{${cod}}`)}`, 5));
+  // Raíz recortada: "lápiz", "lapices" → "lapi"; "correctores" → "correct".
+  const pref = [...new Set(fichas(txt(r.descripcion)).filter((w) => !VACIAS.has(w) && (w.length >= 3 || /\d/.test(w)))
+    .map((w) => { const x = raiz(w); return /\d/.test(x) ? x : x.slice(0, Math.max(4, x.length - 2)); }))].slice(0, 6);
+  if (pref.length) {
+    const cond = pref.map((w) => `descripcion.ilike.*${w}*`);
+    sumar(await leer1(`and=(${cond.join(',')})`, 60));
+    if (out.size < 8 && pref.length > 1) sumar(await leer1(`or=(${cond.join(',')})`, 300));
+  }
+  return [...out.values()];
+}
+
 async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante') {
   const t0 = Date.now();
   const c = encodeURIComponent(cuenta);
-  // Gemini y la lectura del catálogo van al mismo tiempo.
-  const [{ modelo, datos, segundos }, arts, ventas30] = await Promise.all([
-    gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES).then((g) => ({ ...g, segundos: (Date.now() - t0) / 1000 })),
-    tabla(`inv_articulos?cuenta=eq.${c}&compras=is.true&select=id,referencia,descripcion,codigos,impuestos,costo_ultimo,costo_promedio,stock_empresa,stock_minimo,stock_en_compras,foto`) as Promise<Art[]>,
-    tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&select=articulo,unidades`),
-  ]);
-  const u30 = new Map(ventas30.map((v) => [Number(v.articulo), num(v.unidades)]));
-  for (const a of arts) a.u30 = u30.get(a.id) ?? 0;
+  const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
+  const segundos = (Date.now() - t0) / 1000;
+  const filas = lista(datos.renglones).slice(0, 200);
+  // Parecidos de cada renglón, de 6 en 6 a la vez.
+  const grupos: Art[][] = [];
+  for (let i = 0; i < filas.length; i += 6) grupos.push(...await Promise.all(filas.slice(i, i + 6).map((r) => parecidos(cuenta, r))));
+  const ids = [...new Set(grupos.flat().map((a) => a.id))];
+  const u30 = new Map<number, number>();
+  for (let i = 0; i < ids.length; i += 300) {
+    for (const v of await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${ids.slice(i, i + 300).join(',')})&select=articulo,unidades`)) u30.set(Number(v.articulo), num(v.unidades));
+  }
+  for (const a of grupos.flat()) a.u30 = u30.get(a.id) ?? 0;
   const proveedor = modo === 'estante' ? { elegido: null, opciones: [] } : await buscarProveedor(effi, datos.proveedor ?? {});
-  const renglones = lista(datos.renglones).slice(0, 200).map((r) => {
-    const cands = candidatos(arts, r);
+  const renglones = filas.map((r, i) => {
+    const cands = candidatos(grupos[i] ?? [], r);
     const elegido = cands[0] && cands[0].puntaje >= 50 ? cands[0] : null;
     return {
       leido: { referencia: txt(r.referencia) || null, codigo_barras: txt(r.codigo_barras) || null, descripcion: txt(r.descripcion), iva: numOnull(r.iva_porcentaje) },
@@ -419,7 +450,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
     };
   });
   return {
-    ok: true, modelo, modo, catalogo: arts.length, tiempos: { gemini: segundos, total: (Date.now() - t0) / 1000 },
+    ok: true, modelo, modo, catalogo: ids.length, tiempos: { gemini: segundos, total: (Date.now() - t0) / 1000 },
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
     proveedor, renglones,
   };
