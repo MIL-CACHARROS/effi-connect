@@ -193,6 +193,25 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     let vivo = true;
     (async () => {
       setError(null); setEstado(null); setMaestros(null); reiniciar();
+      // Sucursales, bodegas y formas de pago: se muestran al instante desde lo guardado en este equipo
+      // y se actualizan desde Effi por detrás (Effi tarda ~10 s en darlas).
+      // Guardado por persona: cada usuario ve solo sus sucursales.
+      const { data: sesion } = await createClient().auth.getSession();
+      if (!vivo) return;
+      const llaveCache = `mc-maestros-${sesion.session?.user.id ?? "x"}-${cuenta}`;
+      const aplicar = (m: Maestros, primera: boolean) => {
+        setMaestros(m);
+        setCab((c) => primera || !c.sucursal ? ({
+          ...c,
+          sucursal: String(m.usual.sucursal ?? m.sucursales[0]?.id ?? ""),
+          bodega: String(m.usual.bodega ?? m.bodegas.find((b) => b.sucursal === (m.usual.sucursal ?? m.sucursales[0]?.id))?.id ?? m.bodegas[0]?.id ?? ""),
+          centro: String(m.usual.centro_costos ?? m.centros[0]?.id ?? ""),
+          forma: String(m.usual.t_forma_pago ?? m.formas[0]?.id ?? ""),
+        }) : c);
+      };
+      let enCache = false;
+      try { const g = localStorage.getItem(llaveCache); if (g) { aplicar(JSON.parse(g) as Maestros, true); enCache = true; } } catch { /* sin caché */ }
+      const pedirMaestros = llamar<Maestros>({ accion: "maestros", cuenta });
       const e = await llamar<Estado>({ accion: "estado", cuenta });
       if (!vivo) return;
       if (!e.ok) { setError(e.mensaje ?? "No se pudo revisar la cuenta."); return; }
@@ -200,19 +219,13 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
       // La primera vez se copia el catálogo aquí; después lo mantiene al día el servidor cada pocos minutos.
       if (!e.articulos) await actualizarCatalogo(() => vivo);
       if (!vivo) return;
-      setCargando("Leyendo sucursales, bodegas y formas de pago de Effi…");
-      const m = await llamar<Maestros>({ accion: "maestros", cuenta });
+      if (!enCache) setCargando("Leyendo sucursales, bodegas y formas de pago de Effi…");
+      const m = await pedirMaestros;
       if (!vivo) return;
-      setCargando(null);
-      if (!m.ok) { setError(m.mensaje ?? "No se pudieron leer los datos de Effi."); return; }
-      setMaestros(m);
-      setCab((c) => ({
-        ...c,
-        sucursal: String(m.usual.sucursal ?? m.sucursales[0]?.id ?? ""),
-        bodega: String(m.usual.bodega ?? m.bodegas.find((b) => b.sucursal === (m.usual.sucursal ?? m.sucursales[0]?.id))?.id ?? m.bodegas[0]?.id ?? ""),
-        centro: String(m.usual.centro_costos ?? m.centros[0]?.id ?? ""),
-        forma: String(m.usual.t_forma_pago ?? m.formas[0]?.id ?? ""),
-      }));
+      if (!enCache) setCargando(null);
+      if (!m.ok) { if (!enCache) setError(m.mensaje ?? "No se pudieron leer los datos de Effi."); return; }
+      try { localStorage.setItem(llaveCache, JSON.stringify(m)); } catch { /* sin espacio */ }
+      aplicar(m, !enCache);
     })();
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
