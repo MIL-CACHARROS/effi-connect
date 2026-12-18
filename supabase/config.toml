@@ -2,6 +2,9 @@
 project_id = "effi-connect"
 
 # Todas las funciones se autentican solas: token del cron (x-sync-token), firma de Effi o registro público.
+[functions.asistente]
+verify_jwt = false
+
 [functions.auto-convertir]
 verify_jwt = false
 

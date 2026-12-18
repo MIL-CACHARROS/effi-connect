@@ -1006,4 +1006,30 @@ describe('migraciones de Supabase', () => {
     await db.query(`select public.inv_guardar_articulos('SUC_GT', $1::jsonb, 1, 1, true)`, [JSON.stringify([{ id: 1, descripcion: 'Cuaderno', stock_bodegas: [] }])]);
     expect((await db.query<{ foto: string }>(`select foto from public.inv_articulos where cuenta = 'SUC_GT' and id = 1`)).rows[0]!.foto).toBe('https://example.com/1.jpg');
   });
+  it('asistente: lo ve quien tiene el módulo; solo el dueño o un socio pone la meta del mes', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const emp = '00000000-0000-0000-0000-0000000000a5';
+    const otro = '00000000-0000-0000-0000-0000000000a6';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'asis@example.com'), ($3, 'otro@example.com') on conflict (id) do nothing", [dueno, emp, otro]);
+    await db.exec(`
+      insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ASIS_CO', 'Asistente de prueba', 'tienda', 'CO', 'COP', 12) on conflict (slug) do nothing;
+      update public.app_usuarios set rol = 'empleado', activo = true where user_id in ('${emp}', '${otro}');
+      insert into public.app_permisos (user_id, cuenta, modulos) values ('${emp}', 'ASIS_CO', array['asistente']), ('${otro}', 'ASIS_CO', array['inventario']) on conflict do nothing;
+      insert into public.asis_indicadores (cuenta, bloque, desde, hasta, datos) values ('ASIS_CO', 'ventas', '2026-12-01', '2026-12-18', '{"kpis":{"ventas":100}}');
+    `);
+    const resumen = (quien: string) => como(quien, () => db.query<{ r: any }>(`select public.asis_resumen('ASIS_CO') r`)).then((r) => r.rows[0]!.r);
+    expect(await resumen(otro)).toBeNull();
+    const r = await resumen(emp);
+    expect(r.bloques.ventas.kpis.ventas).toBe(100);
+    expect(r.meta).toBeNull();
+    expect(r.puede_meta).toBe(false);
+    const cuentas = (await como(emp, () => db.query<{ c: any }>(`select public.asis_cuentas() c`))).rows[0]!.c;
+    expect(cuentas.map((c: { cuenta: string }) => c.cuenta)).toEqual(['ASIS_CO']);
+    await expect(como(emp, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 500)`))).rejects.toThrow(/Solo el dueño/);
+    await expect(como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 0)`))).rejects.toThrow(/mayor que cero/);
+    await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 500.4)`));
+    await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 800)`));
+    expect(Number((await resumen(emp)).meta)).toBe(800);
+    expect((await resumen(dueno)).puede_meta).toBe(true);
+  });
 });

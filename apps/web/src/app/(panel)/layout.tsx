@@ -47,7 +47,9 @@ export default async function PanelLayout({ children }: LayoutProps<"/">) {
           conProveeduria={(cuentas ?? []).some((c) => c.tipo === "proveeduria")}
           soloProveeduria={!!cuentas?.length && cuentas.every((c) => c.tipo === "proveeduria")} />
       </Suspense>
-      {tieneModulo(usuario, "automatizacion") && <AgenteFlotante esOwner={esOwner} />}
+      {(tieneModulo(usuario, "automatizacion") || tieneModulo(usuario, "asistente")) && (
+        <AgenteFlotante esOwner={esOwner} verAgente={tieneModulo(usuario, "automatizacion")} verAsistente={tieneModulo(usuario, "asistente")} />
+      )}
       <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pb-16 max-w-[1400px]">{children}</main>
     </div>
   );

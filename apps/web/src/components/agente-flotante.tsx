@@ -7,9 +7,11 @@ import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta, ordenCuenta } from "@/lib/paises";
+import { Asistente, avisosCriticos, useAsistente } from "./asistente";
 
 // 🤖 Agente flotante: una pestaña fija al borde derecho de cualquier pantalla. Al abrirla se ve el agente de cada país
 // (modo, lo de hoy, lo que falta y los errores) y, para el dueño, los mismos botones de /agente, sin tener que ir allá.
+// Arriba va el 🤖 Asistente del negocio (meta, proveedores y avisos) para quien tiene ese módulo.
 // No sale en /agente. Cerrada consulta cada 2 minutos (solo para el número de la pestaña); abierta, cada 20 s.
 
 type Modo = "apagado" | "vigilar" | "simular" | "automatico";
@@ -27,18 +29,19 @@ const MODO: Record<Modo, { label: string; color: string }> = {
 // Igual que en /agente: Guatemala hace remisión y guía; Ecuador solo guías (la API de Effi falla al crear remisiones).
 const CREA = ["TIENDA_GT", "TIENDA_EC"];
 
-export function AgenteFlotante({ esOwner }: { esOwner: boolean }) {
+export function AgenteFlotante({ esOwner, verAgente, verAsistente }: { esOwner: boolean; verAgente: boolean; verAsistente: boolean }) {
   const path = usePathname();
   const [abierto, setAbierto] = useState(false);
   const [paises, setPaises] = useState<Pais[] | null>(null);
   const [confirmar, setConfirmar] = useState<{ cuenta: string; accion: "ahora" | "guias" } | null>(null);
   const [aviso, setAviso] = useState<{ cuenta: string; txt: string; error?: boolean } | null>(null);
 
+  const asistente = useAsistente(verAsistente, abierto);
   const cargar = useCallback(async () => {
-    if (document.visibilityState === "hidden") return;
+    if (!verAgente || document.visibilityState === "hidden") return;
     const { data } = await createClient().rpc("auto_flotante");
     if (data) setPaises((data as Pais[]).sort((a, b) => ordenCuenta(a.cuenta) - ordenCuenta(b.cuenta)));
-  }, []);
+  }, [verAgente]);
   useEffect(() => {
     cargar();
     const t = setInterval(cargar, abierto ? 20_000 : 120_000);
@@ -60,34 +63,36 @@ export function AgenteFlotante({ esOwner }: { esOwner: boolean }) {
     cargar();
   }
 
-  if (path.startsWith("/agente")) return null;
+  if (path.startsWith("/agente") && !verAsistente) return null;
   // Lo que pide mirar a alguien: errores de hoy y órdenes para revisar.
-  const alertas = (paises ?? []).filter((p) => p.modo !== "vigilar").reduce((a, p) => a + p.errores_hoy + (p.resumen?.revision ?? 0), 0);
+  const alertas = (paises ?? []).filter((p) => p.modo !== "vigilar").reduce((a, p) => a + p.errores_hoy + (p.resumen?.revision ?? 0), 0) + avisosCriticos(asistente.resumen);
   const corriendo = (paises ?? []).some((p) => p.corriendo);
 
   return (
     <>
       {!abierto && (
-        <button onClick={() => setAbierto(true)} title="Abrir el agente sin salir de esta pantalla"
+        <button onClick={() => setAbierto(true)} title="Abrir el asistente sin salir de esta pantalla"
           className="fixed right-0 top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-1.5 rounded-l-2xl border border-r-0 border-blue/40 bg-panel/95 px-2 py-3 shadow-[0_0_24px_rgb(47_123_255_/_0.25)] backdrop-blur hover:bg-blue/15">
           <span className="text-lg leading-none">🤖</span>
-          <span className="text-[11px] font-semibold tracking-wider text-text [writing-mode:vertical-rl] rotate-180">Agente</span>
+          <span className="text-[11px] font-semibold tracking-wider text-text [writing-mode:vertical-rl] rotate-180">{verAsistente ? "Asistente" : "Agente"}</span>
           {corriendo && <span className="pulso size-2 rounded-full bg-green shadow-[0_0_8px_var(--green)]" title="Corriendo" />}
           {alertas > 0 && <span className="rounded-full bg-red px-1.5 py-0.5 text-[10px] font-bold text-white">{alertas}</span>}
         </button>
       )}
       {abierto && (
         <div className="fixed inset-0 z-40 flex justify-end">
-          <button className="flex-1 bg-black/40" onClick={() => setAbierto(false)} aria-label="Cerrar el agente" />
-          <aside className="flex h-full w-[24rem] max-w-[92vw] flex-col border-l border-line bg-panel shadow-2xl entra" role="dialog" aria-label="Agente">
+          <button className="flex-1 bg-black/40" onClick={() => setAbierto(false)} aria-label="Cerrar el asistente" />
+          <aside className="flex h-full w-[24rem] max-w-[92vw] flex-col border-l border-line bg-panel shadow-2xl entra" role="dialog" aria-label="Asistente">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="font-display text-lg font-semibold">🤖 Agente</span>
+              <span className="font-display text-lg font-semibold">🤖 {verAsistente ? "Asistente" : "Agente"}</span>
               <button onClick={() => setAbierto(false)} className="rounded-lg p-1.5 text-muted hover:text-text" aria-label="Cerrar"><X size={18} /></button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-3">
-              {!paises && <p className="py-8 text-center text-sm text-muted">Cargando…</p>}
-              {paises?.length === 0 && <p className="py-8 text-center text-sm text-muted">No hay agente montado en tus tiendas.</p>}
-              {paises?.map((p) => {
+              {verAsistente && <Asistente {...asistente} cerrar={() => setAbierto(false)} />}
+              {verAgente && verAsistente && !!paises?.length && <div className="pt-2 text-xs font-semibold uppercase tracking-wider text-muted">Órdenes y guías</div>}
+              {verAgente && !verAsistente && !paises && <p className="py-8 text-center text-sm text-muted">Cargando…</p>}
+              {verAgente && !verAsistente && paises?.length === 0 && <p className="py-8 text-center text-sm text-muted">No hay agente montado en tus tiendas.</p>}
+              {verAgente && !path.startsWith("/agente") && paises?.map((p) => {
                 const info = infoCuenta(p.cuenta), m = MODO[p.modo] ?? MODO.apagado, r = p.resumen;
                 const prueba = p.modo === "vigilar" || !CREA.includes(p.cuenta);
                 return (
