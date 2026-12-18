@@ -466,6 +466,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   const filas = lista(datos.renglones).slice(0, 200);
   // El proveedor se busca en Effi al mismo tiempo que los productos.
   const proveedorP = modo === 'estante' ? Promise.resolve({ elegido: null, opciones: [] }) : buscarProveedor(effi, datos.proveedor ?? {});
+  proveedorP.catch(() => {}); // si algo falla antes de esperarlo, que no tumbe la función
   // Parecidos de cada renglón, de 12 en 12 a la vez.
   const grupos: Art[][] = [];
   for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
