@@ -72,7 +72,7 @@ export function FlujoAgente({ cuenta, resumen, proxima, onNuevo, completas }: {
   }, [delDia, eventos, ahora]); // eslint-disable-line react-hooks/exhaustive-deps
   const remisiones = hoy.filter((e) => e.paso === "remision" && e.ok === true).length;
   const guias = hoy.filter((e) => e.paso === "guia" && e.ok === true).length;
-  // Errores que siguen pendientes: no cuenta el de una orden que después quedó completa (la creó Effi Connect en un
+  // Errores que siguen pendientes: no cuenta el de una orden que después quedó completa (la creó Mil Cacharros Connect en un
   // intento siguiente o alguien a mano).
   const pendientes = hoy.filter((e) => e.ok === false && !(e.id_orden != null && (
     completas?.includes(e.id_orden) ||

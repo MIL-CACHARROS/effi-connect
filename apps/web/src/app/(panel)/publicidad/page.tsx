@@ -8,7 +8,7 @@ import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
 import { TablaCuentasAds, type CuentaAds } from "@/components/publicidad-cuentas";
 import { Doble, cop, enLocal, portafolio } from "@/components/publicidad-montos";
 
-// 📢 Publicidad: todo el gasto de Meta que tiene Effi Connect, por país, día, cuenta publicitaria y campaña. Casi todo llega
+// 📢 Publicidad: todo el gasto de Meta que tiene Mil Cacharros Connect, por país, día, cuenta publicitaria y campaña. Casi todo llega
 // por la API (meta-gasto, cada hora, un token por portafolio); lo que no, quedó de los CSV del BM. Meta cobra en COP;
 // cada cifra va en pesos arriba y, debajo, en la moneda del país con la tasa del día del gasto (app_trm_dia):
 // Guatemala en quetzales, Ecuador en dólares, Costa Rica en colones. Con un solo país sale el detalle por día con las tasas.

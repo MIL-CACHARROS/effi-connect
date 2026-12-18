@@ -8,7 +8,7 @@ import { sumarDias } from "@/lib/filtros";
 import { BarraHorizontal } from "./barra-horizontal";
 import { infoCuenta } from "@/lib/paises";
 
-// 📞 Bandeja de novedades: una línea por novedad, para solucionar cientos sin salir de Effi Connect. En cada línea la
+// 📞 Bandeja de novedades: una línea por novedad, para solucionar cientos sin salir de Mil Cacharros Connect. En cada línea la
 // asesora marca Contacto 1, 2 y 3 (el mismo CRM de Disponible en oficina), escoge la solución de la transportadora y
 // la envía a Effi con Enter o con el botón. Las nuevas llegan solas: Effi se sincroniza cada minuto.
 // "📌 Hacer seguimiento" es interno (no va a Effi ni a la transportadora): se pone el día en que el cliente pidió que lo
@@ -122,7 +122,7 @@ export function NovedadesBandeja({ cuenta, desde, hasta, filas: inicial, solucio
     if (error) { setFilas((xs) => xs.map((x) => x.id === f.id ? { ...x, llamadas: antes } : x)); setAviso((a) => ({ ...a, [f.id]: error.message })); }
   }
 
-  // Seguimiento interno: se guarda en Effi Connect (novedad_seguir), nunca se envía a Effi. Sin fecha = quitarlo.
+  // Seguimiento interno: se guarda en Mil Cacharros Connect (novedad_seguir), nunca se envía a Effi. Sin fecha = quitarlo.
   async function seguir(f: FilaNovedad, fecha: string | null) {
     const b = borr[f.id] ?? {};
     if (fecha === undefined || (fecha !== null && !fecha)) return;
@@ -321,7 +321,7 @@ export function NovedadesBandeja({ cuenta, desde, hasta, filas: inicial, solucio
                       : (
                         <div>
                           {sigue ? (
-                            <button onClick={() => enviar(f)} disabled={ocupada[f.id]} title="Se guarda en Effi Connect; no se envía a Effi"
+                            <button onClick={() => enviar(f)} disabled={ocupada[f.id]} title="Se guarda en Mil Cacharros Connect; no se envía a Effi"
                               className="inline-flex items-center gap-1 rounded-md bg-amber px-2.5 py-1 text-[11px] font-bold text-black disabled:opacity-40">
                               📌 Guardar
                             </button>

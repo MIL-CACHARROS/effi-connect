@@ -1,39 +1,39 @@
 @import "tailwindcss";
 
-/* Identidad visual estilo Effi ERP: azul marino, azul Effi y celeste; letra Inter + Plus Jakarta Sans.
+/* Identidad visual Mil Cacharros: rojo, blanco y gris oscuro (del logo); letra Inter + Plus Jakarta Sans.
    Modo claro por defecto (como la app de Effi) y modo oscuro con la clase .dark en <html>. */
 :root {
-  --bg: #f3f5f9;
+  --bg: #f5f5f6;
   --panel: #ffffff;
-  --panel-2: #f6f8fb;
-  --line: #e3e7ee;
-  --line-strong: #cfd6e2;
-  --text: #0b1a3f;
-  --muted: #55627d;
-  --navy: #00164e;
-  --blue: #01388c;
-  --blue-2: #2d6ccc;
-  --cyan: #00a4dc;
+  --panel-2: #f8f8f9;
+  --line: #e6e6e9;
+  --line-strong: #d2d2d7;
+  --text: #1f1f1f;
+  --muted: #5f5f66;
+  --navy: #2b2b2b;
+  --blue: #d71920;
+  --blue-2: #e8474d;
+  --cyan: #f0646a;
   --green: #0e7f49;
   --amber: #b86e00;
   --red: #d22f40;
-  --tint: #0b1a3f; /* sombreado de filas, botones suaves y barras vacías */
-  --sombra: 0 1px 2px rgb(11 26 63 / 0.06), 0 4px 14px -6px rgb(11 26 63 / 0.10);
+  --tint: #1f1f1f; /* sombreado de filas, botones suaves y barras vacías */
+  --sombra: 0 1px 2px rgb(31 31 31 / 0.06), 0 4px 14px -6px rgb(31 31 31 / 0.10);
   color-scheme: light;
 }
 
 .dark,
 .zona-oscura {
-  --bg: #0b1220;
-  --panel: #111a2e;
-  --panel-2: #16213a;
-  --line: #22304a;
-  --line-strong: #2f3f5e;
-  --text: #e6ebf5;
-  --muted: #a9b5cc;
-  --blue: #2d6ccc;
-  --blue-2: #4d8df0;
-  --cyan: #2cb8e8;
+  --bg: #141414;
+  --panel: #1d1d1f;
+  --panel-2: #242427;
+  --line: #333337;
+  --line-strong: #44444a;
+  --text: #f1f1f2;
+  --muted: #b3b3ba;
+  --blue: #e0262d;
+  --blue-2: #ff6b70;
+  --cyan: #ff8a8e;
   --green: #3ccf7e;
   --amber: #ffb547;
   --red: #ff5a6a;
@@ -42,15 +42,15 @@
   color-scheme: dark;
 }
 
-/* Menú lateral azul marino, como Effi ERP (en modo oscuro se funde con el panel). */
+/* Menú lateral gris oscuro con rojo Mil Cacharros (en modo oscuro se funde con el panel). */
 .zona-marina {
-  --bg: #00164e;
-  --panel: #00164e;
+  --bg: #2b2b2b;
+  --panel: #2b2b2b;
   --line: rgb(255 255 255 / 0.10);
   --text: #ffffff;
-  --muted: #c3cde3;
-  --blue: #1f5fc4;
-  --blue-2: #8fb6ff;
+  --muted: #cfcfd4;
+  --blue: #d71920;
+  --blue-2: #ff8a8e;
   --amber: #ffd146;
   --green: #3ccf7e;
   --red: #ff7a87;
@@ -59,10 +59,10 @@
   color: var(--text);
 }
 .dark .zona-marina {
-  --bg: #0d1628;
-  --panel: #0d1628;
-  --blue: #2d6ccc;
-  background: #0d1628;
+  --bg: #181818;
+  --panel: #181818;
+  --blue: #e0262d;
+  background: #181818;
 }
 
 @theme inline {

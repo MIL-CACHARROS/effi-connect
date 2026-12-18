@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import { COLOR_SEMAFORO, type Semaforo } from "@/lib/paises";
 
-// Logo de Effi Connect con los colores de Effi ERP: cuadro azul con las iniciales.
+// Logo de Mil Cacharros Connect con los colores de Effi ERP: cuadro azul con las iniciales.
 export function Logo({ className = "" }: { className?: string }) {
   return (
     <span
       className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-blue font-display text-[11px] font-extrabold tracking-tight text-white ring-1 ring-tint/10 ${className}`}
       aria-hidden
     >
-      EC
+      MC
     </span>
   );
 }

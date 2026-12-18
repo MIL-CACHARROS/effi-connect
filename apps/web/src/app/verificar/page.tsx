@@ -12,11 +12,11 @@ export default function VerificarPage() {
       <div className="w-full max-w-sm">
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />
-          <span className="font-display text-lg font-semibold tracking-tight">Effi Connect</span>
+          <span className="font-display text-lg font-semibold tracking-tight">Mil Cacharros Connect</span>
         </div>
         <div className="card border-t-4 border-t-blue p-6 sm:p-7">
           <h1 className="font-display text-2xl font-semibold tracking-tight">Código de seguridad</h1>
-          <p className="text-sm text-muted mt-1">Abre Google Authenticator y escribe los 6 números de “Effi Connect”.</p>
+          <p className="text-sm text-muted mt-1">Abre Google Authenticator y escribe los 6 números de “Mil Cacharros Connect” (o “Effi Connect”, si lo agregaste antes).</p>
           <VerificarForm />
         </div>
       </div>

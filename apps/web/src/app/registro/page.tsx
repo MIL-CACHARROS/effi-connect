@@ -6,7 +6,7 @@ import { RegistroForm } from "./registro-form";
 
 export const dynamic = "force-dynamic";
 
-// Link público para pedir acceso a Effi Connect: socios, empleados y proveeduría se registran aquí y el dueño los aprueba.
+// Link público para pedir acceso a Mil Cacharros Connect: socios, empleados y proveeduría se registran aquí y el dueño los aprueba.
 // Si el panel está recién instalado y todavía no tiene dueño, la primera persona que se registra queda como dueña:
 // la página se lo dice con claridad para que no espere una aprobación que nadie puede darle.
 export default async function RegistroPage() {
@@ -28,7 +28,7 @@ export default async function RegistroPage() {
       <div className="w-full max-w-sm">
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />
-          <span className="font-display text-lg font-semibold tracking-tight">Effi Connect</span>
+          <span className="font-display text-lg font-semibold tracking-tight">Mil Cacharros Connect</span>
         </div>
         <div className="card border-t-4 border-t-blue p-6 sm:p-7">
           <h1 className="font-display text-2xl font-semibold tracking-tight">{primero ? "Crear la cuenta del dueño" : "Solicitar acceso"}</h1>

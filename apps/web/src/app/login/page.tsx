@@ -23,7 +23,7 @@ export default async function LoginPage() {
       <div className="w-full max-w-sm">
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />
-          <span className="font-display text-lg font-semibold tracking-tight">Effi Connect</span>
+          <span className="font-display text-lg font-semibold tracking-tight">Mil Cacharros Connect</span>
         </div>
         <div className="card border-t-4 border-t-blue p-6 sm:p-7">
           <h1 className="font-display text-2xl font-semibold tracking-tight">{libre ? "Effi en vivo" : "Entrar"}</h1>

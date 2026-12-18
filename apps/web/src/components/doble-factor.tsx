@@ -34,7 +34,7 @@ export function DobleFactor() {
     for (const f of todos?.all ?? []) {
       if (f.factor_type === "totp" && f.status !== "verified") await supabase.auth.mfa.unenroll({ factorId: f.id });
     }
-    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Effi Connect ${Date.now()}` });
+    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Mil Cacharros Connect ${Date.now()}` });
     setOcupado(false);
     if (error || !data) return setError(error?.message ?? "No se pudo iniciar.");
     const qr = data.totp.qr_code.startsWith("data:") ? data.totp.qr_code : `data:image/svg+xml;utf-8,${data.totp.qr_code}`;
@@ -83,7 +83,7 @@ export function DobleFactor() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={alta.qr} alt="Código QR para Google Authenticator" className="size-48 rounded-lg bg-white p-2" />
             <p className="text-xs text-muted">¿No puedes escanear? En la app elige “Ingresar una clave de configuración” y escribe: <code className="break-all">{alta.secreto}</code></p>
-            <p>2. Escribe aquí los 6 números que muestra la app para “Effi Connect”.</p>
+            <p>2. Escribe aquí los 6 números que muestra la app para “Mil Cacharros Connect”.</p>
             <div className="flex flex-wrap items-center gap-2">
               <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={codigo}
                 onChange={(e) => setCodigo(e.target.value.replace(/\D/g, ""))} className={CAMPO} aria-label="Código de 6 números" />

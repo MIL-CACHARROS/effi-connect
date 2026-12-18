@@ -1,5 +1,5 @@
 // Menú lateral: las pestañas principales del tablero (mismo orden, nombre y emoji)
-// más las vistas en vivo de Effi Connect.
+// más las vistas en vivo de Mil Cacharros Connect.
 
 import type { ModuloId } from "./modulos";
 

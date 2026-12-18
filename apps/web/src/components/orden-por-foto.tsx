@@ -251,7 +251,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     setProvs(r.proveedor.opciones);
     setConIva(r.leido.incluye_iva === true);
     const estante = r.modo === "estante";
-    setCab((c) => ({ ...c, observacion: estante ? "Reposición por foto del estante · Effi Connect" : [r.leido.tipo === "factura" ? "Factura" : r.leido.tipo === "lista" ? "Lista" : "Documento", r.leido.numero, "· leída por foto en Effi Connect"].filter(Boolean).join(" ") }));
+    setCab((c) => ({ ...c, observacion: estante ? "Reposición por foto del estante · Mil Cacharros Connect" : [r.leido.tipo === "factura" ? "Factura" : r.leido.tipo === "lista" ? "Lista" : "Documento", r.leido.numero, "· leída por foto en Mil Cacharros Connect"].filter(Boolean).join(" ") }));
     // Las fotos que faltan se piden aparte, de a pocas, sin hacer esperar la lectura.
     const sinFoto = [...new Set(r.renglones.flatMap((x) => x.opciones).filter((o) => o.foto == null).map((o) => o.id))];
     (async () => {

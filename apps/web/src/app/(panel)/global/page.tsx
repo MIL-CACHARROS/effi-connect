@@ -17,7 +17,7 @@ export default async function GlobalPage({ searchParams }: PageProps<"/global">)
   const antDesde = mismoDiaMesAnterior(f.desde), antHasta = mismoDiaMesAnterior(hasta);
 
   const supabase = await createClient();
-  // El contrato SQL todavía recibe la plataforma: Effi Connect solo trabaja con Effi.
+  // El contrato SQL todavía recibe la plataforma: Mil Cacharros Connect solo trabaja con Effi.
   const plataforma = "effi";
   const [{ data: act, error }, { data: ant }, { data: meses }, { data: tiendas }] = await Promise.all([
     supabase.rpc("kpi_global", { p_cuentas: f.cuentas, p_desde: f.desde, p_hasta: hasta, p_plataforma: plataforma }),
