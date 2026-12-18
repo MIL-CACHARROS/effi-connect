@@ -464,6 +464,8 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
   const segundos = (Date.now() - t0) / 1000;
   const filas = lista(datos.renglones).slice(0, 200);
+  // El proveedor se busca en Effi al mismo tiempo que los productos.
+  const proveedorP = modo === 'estante' ? Promise.resolve({ elegido: null, opciones: [] }) : buscarProveedor(effi, datos.proveedor ?? {});
   // Parecidos de cada renglón, de 12 en 12 a la vez.
   const grupos: Art[][] = [];
   for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
@@ -473,7 +475,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
     for (const v of await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${ids.slice(i, i + 300).join(',')})&select=articulo,unidades`)) u30.set(Number(v.articulo), num(v.unidades));
   }
   for (const a of grupos.flat()) a.u30 = u30.get(a.id) ?? 0;
-  const proveedor = modo === 'estante' ? { elegido: null, opciones: [] } : await buscarProveedor(effi, datos.proveedor ?? {});
+  const proveedor = await proveedorP;
   const renglones = filas.map((r, i) => {
     const cands = candidatos(grupos[i] ?? [], r);
     const elegido = cands[0] && cands[0].puntaje >= 50 ? cands[0] : null;
