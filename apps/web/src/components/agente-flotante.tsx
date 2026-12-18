@@ -85,7 +85,7 @@ export function AgenteFlotante({ esOwner, verAgente, verAsistente }: { esOwner: 
           <button className="flex-1 bg-black/40" onClick={() => setAbierto(false)} aria-label="Cerrar el asistente" />
           <aside className="flex h-full w-[24rem] max-w-[92vw] flex-col border-l border-line bg-panel shadow-2xl entra" role="dialog" aria-label="Asistente">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="flex items-center gap-2 font-display text-lg font-semibold"><Mascota estado="saludando" alto={36} /> {verAsistente ? "Asistente" : "Agente"}</span>
+              <span className="flex items-center gap-2"><Mascota estado="saludando" alto={44} /><span className="leading-tight"><span className="block font-display text-lg font-semibold">Cacharrito</span><span className="block text-[11px] text-muted">{verAsistente ? "Tu asistente del negocio" : "Agente de órdenes"}</span></span></span>
               <button onClick={() => setAbierto(false)} className="rounded-lg p-1.5 text-muted hover:text-text" aria-label="Cerrar"><X size={18} /></button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-3">

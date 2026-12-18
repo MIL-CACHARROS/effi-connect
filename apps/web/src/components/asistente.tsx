@@ -68,7 +68,7 @@ export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerra
         </select>
       )}
       {!resumen ? <Cargando /> : !Object.keys(resumen.bloques).length ? (
-        <div className="card flex items-center gap-3 p-3 text-sm text-muted"><Mascota estado="corriendo" alto={48} /><p>Estoy trayendo las cifras de Effi por primera vez. Vuelve en unos minutos.</p></div>
+        <div className="card flex items-center gap-3 p-3 text-sm text-muted"><Mascota estado="esperando" alto={56} /><p>Estoy trayendo las cifras de Effi por primera vez. Vuelve en unos minutos.</p></div>
       ) : (
         <>
           <Metas r={resumen} recargar={recargar} />

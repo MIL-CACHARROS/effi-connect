@@ -23,8 +23,9 @@ export default async function LoginPage() {
       <div className="w-full max-w-sm">
         <div className="mb-3 flex justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/mascota/saludando-grande.jpg" alt="El perrito de Mil Cacharros te saluda" width={132} height={132}
-            className="mascota mascota-saludando size-[132px] rounded-full bg-[#fdf3f1] shadow-lg ring-4 ring-blue/20" />
+          <div className="flex size-[132px] items-end justify-center overflow-hidden rounded-full bg-[#fdf3f1] shadow-lg ring-4 ring-blue/20">
+            <img src="/mascota/saludando.webp" alt="Cacharrito te saluda" style={{ height: 118, width: "auto" }} />
+          </div>
         </div>
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />

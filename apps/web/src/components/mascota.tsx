@@ -1,25 +1,20 @@
-// 🐶 El perrito de Mil Cacharros: la mascota del panel. Cada estado usa una pose y una animación suave
-// (se quedan quietas si el equipo pide menos movimiento).
+// 🐶 Cacharrito, la mascota de Mil Cacharros. Cada estado es una animación suave sacada del video de la marca
+// (WebP animado con fondo transparente). Si el equipo pide menos movimiento, se muestra quieto.
 
-export type EstadoMascota = "reposo" | "saludando" | "corriendo" | "saltando" | "triste";
-
-const POSE: Record<EstadoMascota, string> = {
-  reposo: "/mascota/reposo.png",
-  saludando: "/mascota/saludando.png",
-  corriendo: "/mascota/corriendo.png",
-  saltando: "/mascota/saltando.png",
-  triste: "/mascota/reposo.png",
-};
+export type EstadoMascota = "reposo" | "saludando" | "corriendo" | "saltando" | "triste" | "esperando";
 
 export function Mascota({ estado = "reposo", alto = 40, className = "", titulo }: { estado?: EstadoMascota; alto?: number; className?: string; titulo?: string }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={POSE[estado]} alt={titulo ?? ""} aria-hidden={titulo ? undefined : true} height={alto} style={{ height: alto, width: "auto" }}
-      className={`mascota mascota-${estado} inline-block select-none ${className}`} draggable={false} />
+    <picture className={`inline-block shrink-0 ${className}`}>
+      <source srcSet={`/mascota/${estado}-quieto.png`} media="(prefers-reduced-motion: reduce)" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/mascota/${estado}.webp`} alt={titulo ?? "Cacharrito"} height={alto}
+        style={{ height: alto, width: "auto" }} className="select-none" draggable={false} />
+    </picture>
   );
 }
 
-// Carita redonda (logo del panel).
+// Carita redonda de Cacharrito (logo del panel).
 export function CaraMascota({ tam = 28, className = "" }: { tam?: number; className?: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
