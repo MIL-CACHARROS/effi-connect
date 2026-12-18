@@ -117,7 +117,7 @@ function Meta({ r, recargar }: { r: ResumenAsistente; recargar: () => void }) {
       <div className="num text-xl font-semibold">{d(vendido)}</div>
       {anterior > 0 && (
         <div className={`text-[11px] ${vendido >= anterior ? "text-green" : "text-red"}`}>
-          {vendido >= anterior ? "▲" : "▼"} {pct(Math.abs(vendido / anterior - 1) * 100)} frente a los mismos días del periodo anterior
+          {vendido >= anterior ? "▲" : "▼"} {pct(Math.abs(vendido / anterior - 1))} frente a los {dia} días anteriores
         </div>
       )}
       {meta && !editar && (
@@ -125,7 +125,7 @@ function Meta({ r, recargar }: { r: ResumenAsistente; recargar: () => void }) {
           <div className="mt-2.5 h-2.5 overflow-hidden rounded-full bg-tint/10">
             <div className="h-full rounded-full bg-blue" style={{ width: `${avance * 100}%` }} />
           </div>
-          <div className="mt-1 flex justify-between text-[11px] text-muted"><span>{pct(avance * 100, 0)} de la meta</span><span>Meta {d(meta)}</span></div>
+          <div className="mt-1 flex justify-between text-[11px] text-muted"><span>{pct(avance, 0)} de la meta</span><span>Meta {d(meta)}</span></div>
           {falta > 0 ? (
             <div className="mt-2.5 grid grid-cols-2 gap-2 text-center">
               <div className="rounded-lg bg-red/10 p-2"><div className="num text-sm font-semibold text-red">{d(falta)}</div><div className="text-[10px] text-muted">Te falta</div></div>
@@ -136,7 +136,7 @@ function Meta({ r, recargar }: { r: ResumenAsistente; recargar: () => void }) {
       )}
       <p className="mt-2.5 text-xs">
         A este ritmo cierras el mes en <b className="num">{d(proyeccion)}</b>
-        {meta ? <> ({pct((proyeccion / meta) * 100, 0)} de la meta){proyeccion < meta ? " · tienes que vender más" : " · vas bien"}.</> : "."}
+        {meta ? <> ({pct(proyeccion / meta, 0)} de la meta){proyeccion < meta ? " · tienes que vender más" : " · vas bien"}.</> : "."}
       </p>
       {r.puede_meta && (editar || !meta ? (
         <div className="mt-2.5">
