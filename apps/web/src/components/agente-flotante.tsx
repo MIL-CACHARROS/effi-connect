@@ -74,7 +74,7 @@ export function AgenteFlotante({ esOwner, verAgente, verAsistente }: { esOwner: 
       {!abierto && (
         <button onClick={() => setAbierto(true)} title="Abrir el asistente sin salir de esta pantalla"
           className="fixed right-0 top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-1.5 rounded-l-2xl border border-r-0 border-blue/40 bg-panel/95 px-2 py-3 shadow-[0_0_24px_rgb(47_123_255_/_0.25)] backdrop-blur hover:bg-blue/15">
-          <Mascota estado={avisosCriticos(asistente.resumen) > 0 ? "triste" : corriendo ? "corriendo" : "reposo"} alto={34} />
+          <Mascota estado={avisosCriticos(asistente.resumen) > 0 ? "triste" : corriendo ? "corriendo" : "reposo"} alto={46} />
           <span className="text-[11px] font-semibold tracking-wider text-text [writing-mode:vertical-rl] rotate-180">{verAsistente ? "Asistente" : "Agente"}</span>
           {corriendo && <span className="pulso size-2 rounded-full bg-green shadow-[0_0_8px_var(--green)]" title="Corriendo" />}
           {alertas > 0 && <span className="rounded-full bg-red px-1.5 py-0.5 text-[10px] font-bold text-white">{alertas}</span>}
@@ -84,9 +84,16 @@ export function AgenteFlotante({ esOwner, verAgente, verAsistente }: { esOwner: 
         <div className="fixed inset-0 z-40 flex justify-end">
           <button className="flex-1 bg-black/40" onClick={() => setAbierto(false)} aria-label="Cerrar el asistente" />
           <aside className="flex h-full w-[24rem] max-w-[92vw] flex-col border-l border-line bg-panel shadow-2xl entra" role="dialog" aria-label="Asistente">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="flex items-center gap-2"><Mascota estado="saludando" alto={44} /><span className="leading-tight"><span className="block font-display text-lg font-semibold">Cacharrito</span><span className="block text-[11px] text-muted">{verAsistente ? "Tu asistente del negocio" : "Agente de órdenes"}</span></span></span>
-              <button onClick={() => setAbierto(false)} className="rounded-lg p-1.5 text-muted hover:text-text" aria-label="Cerrar"><X size={18} /></button>
+            <div className="relative flex items-end justify-between overflow-hidden border-b border-line bg-gradient-to-br from-[#fdf3f1] via-[#fbe3e0] to-[#f6c9c5] px-4 pt-3 pb-0">
+              <span className="flex items-end gap-3">
+                <Mascota estado="saludando" alto={84} />
+                <span className="mb-3 leading-tight">
+                  <span className="mb-1 inline-block rounded-2xl rounded-bl-sm bg-white px-2.5 py-1 text-xs font-medium text-[#2b2b2b] shadow-sm">¡{saludo()}! Soy Cacharrito 🐾</span>
+                  <span className="block font-display text-xl font-bold text-[#d71920]">Cacharrito</span>
+                  <span className="block text-[11px] text-[#6b6b6b]">{verAsistente ? "Tu asistente del negocio" : "Agente de órdenes"}</span>
+                </span>
+              </span>
+              <button onClick={() => setAbierto(false)} className="absolute right-3 top-3 rounded-lg p-1.5 text-[#6b6b6b] hover:bg-white/60 hover:text-[#2b2b2b]" aria-label="Cerrar"><X size={18} /></button>
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-3">
               {verAsistente && <Asistente {...asistente} cerrar={() => setAbierto(false)} />}
@@ -161,4 +168,9 @@ function Dato({ titulo, valor, color }: { titulo: string; valor: string; color: 
       <div className="text-[10px] text-muted">{titulo}</div>
     </div>
   );
+}
+
+function saludo() {
+  const h = new Date().getHours();
+  return h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
 }

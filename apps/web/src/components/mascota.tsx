@@ -9,7 +9,7 @@ export function Mascota({ estado = "reposo", alto = 40, className = "", titulo }
       <source srcSet={`/mascota/${estado}-quieto.png`} media="(prefers-reduced-motion: reduce)" />
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={`/mascota/${estado}.webp`} alt={titulo ?? "Cacharrito"} height={alto}
-        style={{ height: alto, width: "auto" }} className="select-none" draggable={false} />
+        style={{ height: alto, width: "auto", filter: "drop-shadow(0 2px 3px rgb(0 0 0 / 0.18))" }} className="select-none" draggable={false} />
     </picture>
   );
 }

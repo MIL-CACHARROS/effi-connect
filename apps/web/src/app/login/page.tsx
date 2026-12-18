@@ -21,10 +21,11 @@ export default async function LoginPage() {
     <main className="min-h-dvh flex items-center justify-center px-4 py-12">
       <CambiarTema className="fixed right-4 top-4" />
       <div className="w-full max-w-sm">
-        <div className="mb-3 flex justify-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <div className="flex size-[132px] items-end justify-center overflow-hidden rounded-full bg-[#fdf3f1] shadow-lg ring-4 ring-blue/20">
-            <img src="/mascota/saludando.webp" alt="Cacharrito te saluda" style={{ height: 118, width: "auto" }} />
+        <div className="mb-3 flex flex-col items-center">
+          <span className="mb-2 rounded-2xl rounded-b-sm bg-white px-3 py-1.5 text-sm font-medium text-[#2b2b2b] shadow-md ring-1 ring-black/5">¡Hola! Soy Cacharrito 🐾</span>
+          <div className="flex size-[156px] items-end justify-center overflow-hidden rounded-full bg-gradient-to-b from-[#fdf3f1] to-[#f6c9c5] shadow-lg ring-4 ring-blue/25">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/mascota/saludando.webp" alt="Cacharrito te saluda" style={{ height: 146, width: "auto", filter: "drop-shadow(0 3px 4px rgb(0 0 0 / 0.18))" }} />
           </div>
         </div>
         <div className="flex items-center gap-2.5 justify-center mb-6">
