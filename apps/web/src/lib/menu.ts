@@ -8,6 +8,7 @@ export type ItemMenu = {
   href: string;
   label: string;
   emoji: string;
+  imagen?: string; // imagen en lugar del emoji (p. ej. el perrito de la marca)
   estado: "vivo" | "pronto";
   soloOwner?: boolean;
   soloSocios?: boolean; // solo el dueño y los socios (no empleados ni proveedores, aunque tengan el módulo)
@@ -24,7 +25,7 @@ export const MENU_PRINCIPAL: ItemMenu[] = [
   { href: "/operacion", label: "Panel de operación", emoji: "🧭", estado: "vivo", modulo: "resumen", noProveeduria: true },
   { href: "/oficina", label: "Disp. en Oficina", emoji: "🏤", estado: "vivo", modulo: "oficina", noProveeduria: true },
   { href: "/novedades", label: "Novedades", emoji: "⚠️", estado: "vivo", modulo: "novedades", noProveeduria: true },
-  { href: "/agente", label: "Agente", emoji: "🤖", estado: "vivo", modulo: "automatizacion" },
+  { href: "/agente", label: "Agente", emoji: "🐶", imagen: "/mascota/cara-64.png", estado: "vivo", modulo: "automatizacion" },
   { href: "/compras", label: "Orden de compra por foto", emoji: "🧾", estado: "vivo", modulo: "compras" },
   { href: "/inventario", label: "Inventario", emoji: "📦", estado: "vivo", modulo: "inventario" },
   { href: "/proveeduria", label: "Proveeduría", emoji: "🏭", estado: "vivo", modulo: "proveeduria", soloProveeduria: true },

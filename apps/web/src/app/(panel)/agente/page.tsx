@@ -3,6 +3,7 @@ import { leerFiltros } from "@/lib/filtros";
 import { infoCuenta } from "@/lib/paises";
 import { Encabezado } from "@/components/encabezado";
 import { Agente, type DatosAuto } from "@/components/agente";
+import { Mascota } from "@/components/mascota";
 
 // 🤖 Agente de órdenes de venta, país por país (empieza por Guatemala). Por ahora vigila: muestra cada orden con
 // su remisión y su guía, y marca lo que falta o no cumple las reglas. Crear en Effi se activa más adelante.
@@ -21,7 +22,7 @@ export default async function AgentePage({ searchParams }: PageProps<"/agente">)
   return (
     <>
       <Encabezado
-        titulo="🤖 Agente"
+        titulo={<span className="inline-flex items-center gap-3"><Mascota estado="saludando" alto={52} /> Agente</span>}
         subtitulo={`${pais.bandera} ${pais.nombre} · cada orden de venta debe pasar a remisión con su convenio y tener guía. Si el cliente empieza con *, va por el centro de costos Recuperado.`}
         f={f}
         conFechas={false}

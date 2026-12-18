@@ -58,7 +58,10 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
           activo ? "bg-blue text-white font-medium shadow-sm" : "text-muted hover:text-text hover:bg-tint/[0.08]"
         }`}
       >
-        <span className="w-5 text-center text-base leading-none" aria-hidden>{it.emoji}</span>
+        {it.imagen
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={it.imagen} alt="" aria-hidden className="size-5 rounded-full bg-[#fdf3f1]" />
+          : <span className="w-5 text-center text-base leading-none" aria-hidden>{it.emoji}</span>}
         <span className="flex-1 truncate">{it.label}</span>
         {it.estado === "pronto" && <span className="text-[10px] rounded-full border border-line px-1.5 py-0.5 text-muted">pronto</span>}
         {it.href === "/usuarios" && porAceptar > 0 && <span className="text-[10px] font-bold rounded-full bg-amber px-1.5 py-0.5 text-black">{porAceptar}</span>}

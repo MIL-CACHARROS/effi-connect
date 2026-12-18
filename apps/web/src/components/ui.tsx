@@ -1,16 +1,10 @@
 import type { ReactNode } from "react";
+import { CaraMascota } from "./mascota";
 import { COLOR_SEMAFORO, type Semaforo } from "@/lib/paises";
 
-// Logo de Mil Cacharros Connect con los colores de Effi ERP: cuadro azul con las iniciales.
+// Logo de Mil Cacharros Connect: la carita del perrito de la marca.
 export function Logo({ className = "" }: { className?: string }) {
-  return (
-    <span
-      className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-blue font-display text-[11px] font-extrabold tracking-tight text-white ring-1 ring-tint/10 ${className}`}
-      aria-hidden
-    >
-      MC
-    </span>
-  );
+  return <CaraMascota tam={28} className={className} />;
 }
 
 export function Panel({ titulo, detalle, accion, children, className = "" }: { titulo: string; detalle?: ReactNode; accion?: ReactNode; children: ReactNode; className?: string }) {

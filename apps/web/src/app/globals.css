@@ -399,3 +399,16 @@ html[data-quieto] .neo-fondo::after { display: none; }
 .mu-meteor i { pointer-events: none; position: absolute; top: 50%; z-index: -1; height: 1px; width: 70px; transform: translateY(-50%); background: linear-gradient(to right, #c7d2fe, transparent); filter: none; opacity: 1; border-radius: 0; animation: none; }
 @keyframes mu-meteor { 0% { transform: rotate(var(--angle)) translateX(0); opacity: 1; } 70% { opacity: 1; } 100% { transform: rotate(var(--angle)) translateX(-500px); opacity: 0; } }
 html[data-quieto] .neo .solo-neo { display: none; }
+
+/* 🐶 Mascota Mil Cacharros: animaciones suaves por estado. */
+.mascota { transform-origin: 50% 100%; }
+.mascota-reposo { animation: mascota-respira 3.2s ease-in-out infinite; }
+.mascota-saludando { animation: mascota-saluda 1.6s ease-in-out infinite; }
+.mascota-corriendo { animation: mascota-corre 0.45s ease-in-out infinite; }
+.mascota-saltando { animation: mascota-salta 0.9s cubic-bezier(.3,.7,.4,1) infinite; }
+.mascota-triste { filter: saturate(0.55); transform: rotate(-6deg) translateY(2px); animation: none; }
+@keyframes mascota-respira { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.02, 0.98); } }
+@keyframes mascota-saluda { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-5deg); } 75% { transform: rotate(5deg); } }
+@keyframes mascota-corre { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-3px) rotate(2deg); } }
+@keyframes mascota-salta { 0%, 100% { transform: translateY(0) scale(1.03, 0.97); } 45% { transform: translateY(-28%) scale(0.98, 1.03); } }
+@media (prefers-reduced-motion: reduce) { .mascota { animation: none !important; } }

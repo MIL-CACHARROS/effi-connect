@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { dinero, entero, haceCuanto, pct } from "@/lib/formato";
+import { Mascota } from "./mascota";
 
 // 🤖 Asistente del negocio (dentro de la pestaña flotante): metas del mes (empresa, sucursal, categoría, marca), lo que se debe a proveedores y avisos
 // del día. Las cifras son los indicadores que Effi ya calcula (función asistente, cada 30 min).
@@ -57,7 +58,7 @@ export function useAsistente(activo: boolean, abierto: boolean) {
 }
 
 export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerrar }: ReturnType<typeof useAsistente> & { cerrar: () => void }) {
-  if (!cuentas) return <p className="py-8 text-center text-sm text-muted">Cargando…</p>;
+  if (!cuentas) return <Cargando />;
   if (!cuentas.length) return <p className="py-6 text-center text-sm text-muted">No tienes tiendas con el asistente.</p>;
   return (
     <div className="space-y-3">
@@ -66,8 +67,8 @@ export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerra
           {cuentas.map((c) => <option key={c.cuenta} value={c.cuenta}>{c.nombre}</option>)}
         </select>
       )}
-      {!resumen ? <p className="py-6 text-center text-sm text-muted">Cargando…</p> : !Object.keys(resumen.bloques).length ? (
-        <p className="card p-3 text-sm text-muted">Estoy trayendo las cifras de Effi por primera vez. Vuelve en unos minutos (se actualizan cada 30 min).</p>
+      {!resumen ? <Cargando /> : !Object.keys(resumen.bloques).length ? (
+        <div className="card flex items-center gap-3 p-3 text-sm text-muted"><Mascota estado="corriendo" alto={48} /><p>Estoy trayendo las cifras de Effi por primera vez. Vuelve en unos minutos.</p></div>
       ) : (
         <>
           <Metas r={resumen} recargar={recargar} />
@@ -78,6 +79,10 @@ export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerra
       )}
     </div>
   );
+}
+
+function Cargando() {
+  return <div className="py-8 text-center text-sm text-muted"><Mascota estado="corriendo" alto={56} /><p className="mt-2">Cargando…</p></div>;
 }
 
 function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
@@ -147,7 +152,7 @@ function Metas({ r, recargar }: { r: ResumenAsistente; recargar: () => void }) {
               <div className="mt-1 flex justify-between text-[11px] text-muted"><span>Llevas {d(v)} ({pct(v / meta, 0)})</span><span>Meta {d(meta)}</span></div>
               {falta > 0
                 ? <p className="mt-1 text-[11px]">Te falta <b className="num text-red">{d(falta)}</b> · por día <b className="num">{d(falta / quedan)}</b></p>
-                : <p className="mt-1 text-[11px] text-green">🎉 ¡Meta cumplida!</p>}
+                : <p className="mt-1 flex items-center gap-1.5 text-[11px] text-green"><Mascota estado="saltando" alto={28} /> ¡Meta cumplida!</p>}
               <p className="text-[11px] text-muted">A este ritmo cierras en {d(proy)} ({pct(proy / meta, 0)}){atrasada ? " · hay que vender más" : " · vas bien"}</p>
               {r.puede_meta && (
                 <button onClick={async () => { await createClient().rpc("asis_borrar_meta", { p_id: m.id }); recargar(); }}
@@ -241,9 +246,12 @@ function Avisos({ r, cerrar }: { r: ResumenAsistente; cerrar: () => void }) {
   const inv = r.bloques.inventario;
   const bajo = inv?.bajo_stock_minimo;
   const totalBajo = bajo?.total ?? inv?.kpis?.bajo_minimo ?? 0;
-  if (!alertas.length && !totalBajo) return <Seccion titulo="🔔 Avisos del día"><p className="text-xs text-green">Todo en orden: no hay avisos hoy.</p></Seccion>;
+  if (!alertas.length && !totalBajo) return <Seccion titulo="🔔 Avisos del día"><p className="flex items-center gap-2 text-xs text-green"><Mascota estado="saludando" alto={32} /> Todo en orden: no hay avisos hoy.</p></Seccion>;
   return (
     <Seccion titulo="🔔 Avisos del día">
+      {alertas.some((a) => a.nivel === "critico") && (
+        <p className="mb-2 flex items-center gap-2 rounded-lg bg-red/10 px-2.5 py-1.5 text-xs text-red"><Mascota estado="triste" alto={32} /> Hay algo grave que revisar hoy.</p>
+      )}
       <ul className="space-y-1.5 text-xs">
         {alertas.map((a) => (
           <li key={a.clave} className="flex items-start gap-2">

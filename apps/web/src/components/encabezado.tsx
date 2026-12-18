@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { hoyBogota, rangosRapidos, type Filtros } from "@/lib/filtros";
@@ -8,7 +9,7 @@ import { FiltrosBar } from "./filtros-bar";
 // tipos: qué cuentas salen en la barra (los módulos de tiendas solo tiendas; Datos también la proveeduría).
 // inicio: primer día que se puede elegir en el calendario (por defecto el inicio de los datos).
 export async function Encabezado({ titulo, subtitulo, f, conFechas = true, varios = false, tipos = ["tienda"], inicio }: {
-  titulo: string; subtitulo: string; f: Filtros; conFechas?: boolean; varios?: boolean; tipos?: string[]; inicio?: string;
+  titulo: ReactNode; subtitulo: string; f: Filtros; conFechas?: boolean; varios?: boolean; tipos?: string[]; inicio?: string;
 }) {
   const supabase = await createClient();
   const { data } = await supabase.from("effi_accounts").select("slug").eq("activa", true).in("tipo", tipos).order("slug");
