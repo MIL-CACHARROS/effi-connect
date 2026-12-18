@@ -2,7 +2,11 @@
 // asis_indicadores: ventas del mes (con la serie diaria), cartera (lo que se debe a proveedores), inventario (bajo el
 // mínimo) y las alertas de Effi. Son cifras que Effi ya calcula: 4 consultas por tienda, sin cargar la base.
 //
-// POST /functions/v1/asistente   (cabecera x-sync-token)   ← cron cada 30 min (asis_refrescar)
+// Además cuenta las ventas de TODOS los artículos por día y sucursal (asis_ventas_dia) para las metas por categoría y
+// marca: Effi da hasta 1.000 artículos por resumen, así que se pide día por día y sucursal por sucursal, y si un tramo
+// llega a 1.000 se parte en dos (mañana/tarde…) hasta que quepa. Hoy se cuenta en cada pasada; los días pasados, una vez.
+//
+// POST /functions/v1/asistente   (cabecera x-sync-token)   ← cron cada 10 min (asis_refrescar); indicadores cada 30
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -70,7 +74,9 @@ const filas = (l: D | undefined, n: number, campos: string[]) => ({
 
 // Solo se guarda lo que el asistente muestra (las respuestas completas de Effi pesan decenas de KB).
 const RECORTE: Record<string, (d: D) => D> = {
-  ventas: (d) => ({ kpis: d.kpis, kpis_anterior: d.kpis_anterior, tiempo: d.graficos?.tiempo ?? null, ultima_carga: d.ultima_carga ?? null }),
+  ventas: (d) => ({
+    kpis: d.kpis, kpis_anterior: d.kpis_anterior, tiempo: d.graficos?.tiempo ?? null, sucursal: d.graficos?.sucursal ?? null, ultima_carga: d.ultima_carga ?? null,
+  }),
   cartera: (d) => ({
     permisos: d.permisos ?? null, kpis: d.kpis, acreedores: d.graficos?.acreedores ?? null,
     antiguedad: d.graficos?.antiguedad ?? null, flujo_esperado: d.graficos?.flujo_esperado ?? null, ultima_carga: d.ultima_carga ?? null,
@@ -85,6 +91,8 @@ const RECORTE: Record<string, (d: D) => D> = {
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 async function refrescar(cuenta: { slug: string; tz_offset_min: number }, key: string) {
+  const [ult] = await sb(`asis_indicadores?cuenta=eq.${cuenta.slug}&bloque=eq.ventas&select=actualizado_en,sucursal:datos->sucursal`);
+  if (ult?.sucursal && Date.now() - Date.parse(ult.actualizado_en) < 25 * 60_000) return { guardados: 0, errores: [], omitido: 'reciente' };
   const hoy = iso(Date.now() + cuenta.tz_offset_min * 60_000), inicioMes = `${hoy.slice(0, 8)}01`;
   const pedidos: [string, string, string, string?][] = [
     ['ventas', inicioMes, hoy, 'diaria'], ['cartera', inicioMes, hoy], ['inventario', hoy, hoy], ['alertas', hoy, hoy],
@@ -103,8 +111,81 @@ async function refrescar(cuenta: { slug: string; tz_offset_min: number }, key: s
   return { guardados: guardar.length, errores };
 }
 
+// ───────── Ventas por artículo, día y sucursal (API de Effi) ─────────
+const EFFI_API = 'https://effi.com.co/api';
+const LIMITE = 1000;
+let inicio = Date.now(); // se reinicia en cada petición (el proceso se reutiliza)
+const PRESUPUESTO_MS = 110_000; // la función gratis se corta a los 150 s
+
+class Effi {
+  private ultima = 0;
+  constructor(private key: string) {}
+  async resumen(recurso: string, params: Record<string, string | number>) {
+    for (let intento = 0; ; intento++) {
+      const espera = this.ultima + 560 - Date.now(); // 120 peticiones/min por llave, compartida con otras funciones
+      if (espera > 0) await sleep(espera);
+      this.ultima = Date.now();
+      const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+      const res = await fetch(`${EFFI_API}/${recurso}?${qs}`, { headers: { Authorization: `Bearer ${this.key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+      if (res.status === 429 && intento < 3) { await sleep(Math.min(Number(res.headers.get('retry-after') || 5), 20) * 1000); continue; }
+      if (res.status >= 500 && intento < 2) { await sleep(2000); continue; }
+      const j = await res.json().catch(() => null);
+      if (!res.ok || j?.ok !== true) throw new Error(`${recurso} HTTP ${res.status}: ${String(j?.mensaje ?? '').slice(0, 150)}`);
+      return (Array.isArray(j.data) ? j.data : []) as D[];
+    }
+  }
+}
+
+const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+// Ventas por artículo de un tramo del día [a, b) en minutos; si Effi llega al tope, parte el tramo en dos.
+async function tramo(effi: Effi, recurso: string, extra: Record<string, string | number>, dia: string, a: number, b: number): Promise<D[]> {
+  const filas = await effi.resumen(recurso, { ...extra, desde: `${dia} ${hhmm(a)}:00`, hasta: `${dia} ${hhmm(b - 1)}:59`, agrupar_por: 'articulo', limite: LIMITE });
+  if (filas.length < LIMITE || b - a <= 15) return filas;
+  const m = a + Math.floor((b - a) / 2);
+  return [...await tramo(effi, recurso, extra, dia, a, m), ...await tramo(effi, recurso, extra, dia, m, b)];
+}
+
+async function contarDia(effi: Effi, cuenta: string, dia: string, sucursales: number[]) {
+  const filas: D[] = [];
+  for (const sucursal of sucursales) {
+    // Facturas + remisiones sin facturar: lo facturado desde una remisión cuenta una sola vez (igual que Inventario).
+    for (const [recurso, extra] of [['factura_v', { vigente: 1 }], ['remision_v', { vigente: 1, est_remision_v: 1 }]] as const) {
+      for (const f of await tramo(effi, recurso, { ...extra, sucursal }, dia, 0, 24 * 60)) {
+        const articulo = Number(f.clave);
+        if (!Number.isFinite(articulo) || articulo <= 0) continue;
+        filas.push({ sucursal, articulo, unidades: Number(f.unidades ?? 0), total: Number(f.total ?? 0) });
+      }
+    }
+  }
+  return rpc('asis_guardar_dia', { p_cuenta: cuenta, p_dia: dia, p_filas: filas });
+}
+
+async function contarArticulos(cuenta: { slug: string; tz_offset_min: number }, key: string) {
+  const ahora = Date.now() + cuenta.tz_offset_min * 60_000;
+  const hoy = iso(ahora), ayer = iso(ahora - 86_400_000), inicioMes = `${hoy.slice(0, 8)}01`;
+  const [v] = await sb(`asis_indicadores?cuenta=eq.${cuenta.slug}&bloque=eq.ventas&select=datos`);
+  const sucursales: number[] = (v?.datos?.sucursal?.ids ?? []).map(Number).filter((x: number) => x > 0);
+  if (!sucursales.length) return { dias: 0, nota: 'sin sucursales con ventas todavía' };
+  const hechos = new Map<string, number>((await sb(`asis_dias?cuenta=eq.${cuenta.slug}&dia=gte.${inicioMes}&select=dia,cargado_en`))
+    .map((x: D) => [x.dia, Date.parse(x.cargado_en)]));
+  // Hoy siempre; ayer si no se contó después de que terminó; los demás días del mes que falten.
+  const finAyerUtc = Date.parse(`${hoy}T00:00:00Z`) - cuenta.tz_offset_min * 60_000;
+  const pendientes = [hoy];
+  if (ayer >= inicioMes && !((hechos.get(ayer) ?? 0) > finAyerUtc)) pendientes.push(ayer);
+  for (let d = Date.parse(`${inicioMes}T12:00:00Z`); iso(d) < ayer; d += 86_400_000) if (!hechos.has(iso(d))) pendientes.push(iso(d));
+  const effi = new Effi(key);
+  const hechosAhora: string[] = [], errores: string[] = [];
+  for (const dia of pendientes) {
+    if (Date.now() - inicio > PRESUPUESTO_MS) break;
+    try { await contarDia(effi, cuenta.slug, dia, sucursales); hechosAhora.push(dia); } catch (e) { errores.push(`${dia}: ${(e as Error).message}`); break; }
+  }
+  return { dias: hechosAhora.length, faltan: pendientes.length - hechosAhora.length, errores };
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json(405, { ok: false, mensaje: 'Solo POST' });
+  inicio = Date.now();
   const token = req.headers.get('x-sync-token') || '';
   if (!token || !(await rpc('effi_check_sync_token', { p_token: token }))) return json(401, { ok: false, mensaje: 'Token inválido' });
   try {
@@ -114,7 +195,9 @@ Deno.serve(async (req) => {
     await Promise.all(cuentas.map(async (c) => {
       const key = keys.find((k) => k.slug === c.slug)?.api_key;
       if (!key) { resumen[c.slug] = 'sin API key'; return; }
-      try { resumen[c.slug] = await refrescar(c, key); } catch (e) { resumen[c.slug] = { error: (e as Error).message }; }
+      const r: Record<string, unknown> = (resumen[c.slug] = {});
+      try { r.indicadores = await refrescar(c, key); } catch (e) { r.indicadores = { error: (e as Error).message }; }
+      try { r.articulos = await contarArticulos(c, key); } catch (e) { r.articulos = { error: (e as Error).message }; }
     }));
     return json(200, { ok: true, resumen });
   } catch (e) {

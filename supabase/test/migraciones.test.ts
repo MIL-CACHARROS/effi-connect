@@ -1015,13 +1015,17 @@ describe('migraciones de Supabase', () => {
       insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ASIS_CO', 'Asistente de prueba', 'tienda', 'CO', 'COP', 12) on conflict (slug) do nothing;
       update public.app_usuarios set rol = 'empleado', activo = true where user_id in ('${emp}', '${otro}');
       insert into public.app_permisos (user_id, cuenta, modulos) values ('${emp}', 'ASIS_CO', array['asistente']), ('${otro}', 'ASIS_CO', array['inventario']) on conflict do nothing;
-      insert into public.asis_indicadores (cuenta, bloque, desde, hasta, datos) values ('ASIS_CO', 'ventas', '2026-12-01', '2026-12-18', '{"kpis":{"ventas":100}}');
+      insert into public.asis_indicadores (cuenta, bloque, desde, hasta, datos) values ('ASIS_CO', 'ventas', '2026-12-01', '2026-12-18',
+        '{"kpis":{"ventas":100},"sucursal":{"ids":[1,2],"categorias":["Norte","Sur"],"valores":[70,30]}}');
+      insert into public.inv_articulos (cuenta, id, descripcion, categoria, nombre_categoria, marca, nombre_marca) values
+        ('ASIS_CO', 1, 'Bola', 17, 'NAVIDAD', 5, 'ACME'), ('ASIS_CO', 2, 'Olla', 1, 'HOGAR', 5, 'ACME');
     `);
     const resumen = (quien: string) => como(quien, () => db.query<{ r: any }>(`select public.asis_resumen('ASIS_CO') r`)).then((r) => r.rows[0]!.r);
     expect(await resumen(otro)).toBeNull();
     const r = await resumen(emp);
     expect(r.bloques.ventas.kpis.ventas).toBe(100);
-    expect(r.meta).toBeNull();
+    expect(r.metas).toEqual([]);
+    expect(r.opciones).toBeNull();
     expect(r.puede_meta).toBe(false);
     const cuentas = (await como(emp, () => db.query<{ c: any }>(`select public.asis_cuentas() c`))).rows[0]!.c;
     expect(cuentas.map((c: { cuenta: string }) => c.cuenta)).toEqual(['ASIS_CO']);
@@ -1029,7 +1033,33 @@ describe('migraciones de Supabase', () => {
     await expect(como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 0)`))).rejects.toThrow(/mayor que cero/);
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 500.4)`));
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 800)`));
-    expect(Number((await resumen(emp)).meta)).toBe(800);
-    expect((await resumen(dueno)).puede_meta).toBe(true);
+    expect((await resumen(emp)).metas.map((m: { meta: string; vendido: string }) => [Number(m.meta), Number(m.vendido)])).toEqual([[800, 100]]);
+    // Metas por sucursal (con IVA, del indicador) y por categoría en una sucursal (sin IVA, de las ventas por artículo).
+    const hoy = (await db.query<{ d: string }>(`select to_char((now() + interval '-300 minutes')::date, 'YYYY-MM-DD') d`)).rows[0]!.d;
+    await db.query(`select public.asis_guardar_dia('ASIS_CO', $1::date, $2::jsonb)`, [hoy, JSON.stringify([
+      { sucursal: 1, articulo: 1, unidades: 2, total: 20 }, { sucursal: 1, articulo: 1, unidades: 1, total: 5 },
+      { sucursal: 2, articulo: 1, unidades: 1, total: 7 }, { sucursal: 1, articulo: 2, unidades: 1, total: 9 },
+    ])]);
+    await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 50, 2)`));
+    await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 40, 1, 17)`));
+    await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 100, null, null, 5)`));
+    const rd = await resumen(dueno);
+    expect(rd.puede_meta).toBe(true);
+    expect(rd.dias_contados).toBe(1);
+    expect(rd.opciones.categorias.map((c: { nombre: string }) => c.nombre)).toEqual(['HOGAR', 'NAVIDAD']);
+    const ver = (x: any) => x.metas.map((m: any) => [m.nombre_sucursal ?? '', m.nombre_categoria ?? '', m.nombre_marca ?? '', Number(m.vendido), m.con_iva]);
+    // Primero la de toda la empresa; luego las más atrasadas (menor avance).
+    expect(ver(rd)).toEqual([
+      ['', '', '', 100, true], ['', '', 'ACME', 41, false], ['Sur', '', '', 30, true], ['Norte', 'NAVIDAD', '', 25, false],
+    ]);
+    // Un empleado con sucursal asignada solo ve las metas de su sucursal.
+    await db.exec(`update public.app_permisos set sucursales = array[2] where user_id = '${emp}' and cuenta = 'ASIS_CO'`);
+    const re = await resumen(emp);
+    expect(re.limitado).toBe(true);
+    expect(ver(re)).toEqual([['Sur', '', '', 30, true]]);
+    const id = rd.metas.find((m: any) => m.nombre_sucursal === 'Sur').id;
+    await expect(como(emp, () => db.query(`select public.asis_borrar_meta($1)`, [id]))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.asis_borrar_meta($1)`, [id]));
+    expect((await resumen(emp)).metas).toEqual([]);
   });
 });
