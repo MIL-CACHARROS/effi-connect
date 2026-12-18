@@ -323,15 +323,15 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
   const intentar = async (modelo: string, señal: AbortSignal): Promise<Res> => {
     let p = 0, reintento = false;
     while (true) {
-      const queda = 110_000 - (Date.now() - inicio);
-      if (queda < 5000) return { falla: `${modelo}: sin tiempo` };
+      const queda = 30_000 - (Date.now() - inicio); // nunca más de 30 s esperando a Gemini
+      if (queda < 2000) return { falla: `${modelo}: 504 sin tiempo` };
       const pensar = PENSAR[p];
       let res: Response, t: string;
       try {
         res = await fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
           body: JSON.stringify(pensar ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: pensar } } : cuerpo),
-          signal: AbortSignal.any([señal, AbortSignal.timeout(Math.min(45_000, queda))]),
+          signal: AbortSignal.any([señal, AbortSignal.timeout(queda)]),
         });
         t = await res.text();
       } catch {
@@ -351,25 +351,34 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     }
   };
   const fallas: string[] = [];
-  const correr = async (modelos: string[]) => {
-    const ctl = new AbortController();
-    const intentos = modelos.map((m) => intentar(m, ctl.signal).then((r) => {
-      if ('datos' in r) { ctl.abort(); return r; }
-      fallas.push(r.falla); if (r.grave) { ctl.abort(); throw new Error(r.grave); }
-      return Promise.reject(new Error(r.falla));
-    }));
-    try { return await Promise.any(intentos); } catch (e) {
-      const grave = e instanceof AggregateError ? e.errors.find((x) => /Revisa la llave/.test(String(x?.message))) : e;
-      if (grave) throw grave;
-      return null;
-    }
-  };
-  const r = (await correr(MODELOS.slice(0, 2))) ?? (await correr(MODELOS.slice(2, 4))) ?? null;
+  // Carrera: los dos primeros modelos salen ya; si a los 6 s ninguno ha respondido, salen también los de respaldo.
+  // Gana el primero que responda bien y a los demás se les cancela.
+  const ctl = new AbortController();
+  let hecho = false;
+  const lanzar = (m: string) => intentar(m, ctl.signal).then((r) => {
+    if ('datos' in r) { hecho = true; ctl.abort(); return r; }
+    fallas.push(r.falla); if (r.grave) { hecho = true; ctl.abort(); throw new Error(r.grave); }
+    return Promise.reject(new Error(r.falla));
+  });
+  const primeros = MODELOS.slice(0, 2).map(lanzar);
+  const respaldo = new Promise<Res & { modelo: string; datos: Json }>((ok, mal) => {
+    let lanzado = false;
+    const ir = () => { if (lanzado || hecho) return mal(new Error('sin respaldo')); lanzado = true; Promise.any(MODELOS.slice(2).map(lanzar)).then(ok, mal); };
+    const reloj = setTimeout(ir, 6000);
+    // Si los primeros fallan rápido (cupo, ocupado), el respaldo sale enseguida.
+    Promise.allSettled(primeros).then(() => { clearTimeout(reloj); ir(); });
+  });
+  let r: { modelo: string; datos: Json } | null = null;
+  try { r = await Promise.any([...primeros, respaldo]) as { modelo: string; datos: Json }; } catch (e) {
+    const errores = e instanceof AggregateError ? e.errors : [e];
+    const grave = errores.find((x) => /Revisa la llave/.test(String(x?.message)));
+    if (grave) throw grave;
+  }
   if (r) { console.log('gemini', r.modelo, `${((Date.now() - inicio) / 1000).toFixed(1)} s`, fallas.join(' | ')); return r; }
   console.error('gemini', fallas);
   if (fallas.some((f) => /ilegible/.test(f))) throw new Error('Gemini respondió algo que no se pudo leer. Intenta con una foto más clara.');
   if (fallas.length && fallas.every((f) => /: (cupo|no disponible)$/.test(f))) throw new Error('Se usó todo el cupo gratis de Gemini por ahora. Espera un minuto y vuelve a intentar.');
-  if (fallas.some((f) => /: 50[034] /.test(f))) throw new Error('Google (Gemini) está muy ocupado en este momento. Espera un minuto y vuelve a intentar.');
+  if (fallas.some((f) => /: 50[034] /.test(f))) throw new Error('Google (Gemini) está muy ocupado o lento en este momento. Toca "Leer la foto" otra vez.');
   throw new Error(`Gemini no pudo leer la foto (${fallas.join(' | ') || 'sin respuesta'}).`);
 }
 
@@ -470,13 +479,16 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   // Parecidos de cada renglón, de 12 en 12 a la vez.
   const grupos: Art[][] = [];
   for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
+  const tBusca = Date.now();
   const ids = [...new Set(grupos.flat().map((a) => a.id))];
   const u30 = new Map<number, number>();
   for (let i = 0; i < ids.length; i += 300) {
     for (const v of await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${ids.slice(i, i + 300).join(',')})&select=articulo,unidades`)) u30.set(Number(v.articulo), num(v.unidades));
   }
   for (const a of grupos.flat()) a.u30 = u30.get(a.id) ?? 0;
+  const tVentas = Date.now();
   const proveedor = await proveedorP;
+  const tProv = Date.now();
   const renglones = filas.map((r, i) => {
     const cands = candidatos(grupos[i] ?? [], r);
     const elegido = cands[0] && cands[0].puntaje >= 50 ? cands[0] : null;
@@ -487,7 +499,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
       articulo: elegido, opciones: cands,
     };
   });
-  console.log('leer', modo, `${filas.length} renglones`, `gemini ${segundos.toFixed(1)} s`, `total ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log('leer', modo, `${filas.length} renglones`, `gemini ${segundos.toFixed(1)} s`, `total ${((Date.now() - t0) / 1000).toFixed(1)} s`, `productos hasta ${((tBusca - t0) / 1000).toFixed(1)}`, `ventas hasta ${((tVentas - t0) / 1000).toFixed(1)}`, `proveedor hasta ${((tProv - t0) / 1000).toFixed(1)}`);
   return {
     ok: true, modelo, modo, catalogo: ids.length, tiempos: { gemini: segundos, total: (Date.now() - t0) / 1000 },
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },
