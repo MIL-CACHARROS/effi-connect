@@ -454,16 +454,19 @@ async function parecidos(cuenta: string, r: Json): Promise<Art[]> {
   const out = new Map<number, Art>();
   const sumar = (xs: Art[]) => { for (const a of xs) out.set(a.id, a); };
   const ref = txt(r.referencia).replace(/[^A-Za-z0-9-]/g, ''), cod = soloDigitos(txt(r.codigo_barras));
-  if (ref.length >= 3) sumar(await leer1(`referencia=ilike.${encodeURIComponent(ref)}`, 5));
-  if (cod.length >= 6) sumar(await leer1(`codigos=cs.${encodeURIComponent(`{${cod}}`)}`, 5));
   // Raíz recortada: "lápiz", "lapices" → "lapi"; "correctores" → "correct".
   const pref = [...new Set(fichas(txt(r.descripcion)).filter((w) => !VACIAS.has(w) && (w.length >= 3 || /\d/.test(w)))
     .map((w) => { const x = raiz(w); return /\d/.test(x) ? x : x.slice(0, Math.max(4, x.length - 2)); }))].slice(0, 6);
-  if (pref.length) {
-    const cond = pref.map((w) => `descripcion.ilike.*${w}*`);
-    sumar(await leer1(`and=(${cond.join(',')})`, 60));
-    if (out.size < 8 && pref.length > 1) sumar(await leer1(`or=(${cond.join(',')})`, 300));
-  }
+  const cond = pref.map((w) => `descripcion.ilike.*${w}*`);
+  // Todas las búsquedas a la vez (antes iban una tras otra).
+  const [porRef, porCod, todas, alguna] = await Promise.all([
+    ref.length >= 3 ? leer1(`referencia=ilike.${encodeURIComponent(ref)}`, 5) : [],
+    cod.length >= 6 ? leer1(`codigos=cs.${encodeURIComponent(`{${cod}}`)}`, 5) : [],
+    pref.length ? leer1(`and=(${cond.join(',')})`, 60) : [],
+    pref.length > 1 ? leer1(`or=(${cond.join(',')})`, 300) : [],
+  ]);
+  sumar(porRef); sumar(porCod); sumar(todas);
+  if (out.size < 8) sumar(alguna);
   return [...out.values()];
 }
 
