@@ -30,8 +30,9 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const ANON_ENV = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 const EFFI_API = 'https://effi.com.co/api';
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models';
-// Primero el alias del Flash más reciente; si Google no lo sirve, los nombres fijos.
-const MODELOS = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-latest,gemini-3.8-flash,gemini-flash-lite-latest,gemini-2.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
+// Los dos primeros se piden A LA VEZ y gana el que responda primero (cada modelo tiene su propio cupo gratis).
+// Flash-Lite es el más rápido; Flash lee mejor las fotos difíciles. Si los dos fallan, se prueban los demás.
+const MODELOS = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash-lite,gemini-2.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
 const MIN_GAP_MS = 560; // 120 peticiones/min por API key
 const PAGINAS_POR_TRAMO = 20;
 const MAX_FOTOS = 4;
@@ -312,43 +313,61 @@ Reglas:
 async function gemini(llave: string, fotos: { tipo: string; datos: string }[], instrucciones = INSTRUCCIONES) {
   const cuerpo = {
     contents: [{ role: 'user', parts: [{ text: instrucciones }, ...fotos.map((f) => ({ inline_data: { mime_type: f.tipo, data: f.datos } }))] }],
-    generationConfig: { responseMimeType: 'application/json' },
+    generationConfig: { responseMimeType: 'application/json', temperature: 0 },
   };
-  const fallas: string[] = [];
-  // Pensar poco: leer una factura no lo necesita y responde mucho más rápido. Si el modelo no acepta el ajuste, va sin él.
-  // Cada intento espera máximo 40 s, y todo junto máximo ~110 s (la función se corta a los 150 s).
+  // Pensar lo mínimo: leer una factura no lo necesita y así responde mucho más rápido.
+  // Gemini 3 usa thinkingLevel; Gemini 2.5 usa thinkingBudget; si el modelo no acepta ninguno, va sin ajuste.
+  const PENSAR: (Json | null)[] = [{ thinkingLevel: 'minimal' }, { thinkingBudget: 0 }, null];
   const inicio = Date.now();
-  const pedir = async (modelo: string, rapido: boolean): Promise<Response> => {
-    const queda = 110_000 - (Date.now() - inicio);
-    if (queda < 5000) return new Response('sin tiempo', { status: 504 });
-    try {
-      return await fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
-        body: JSON.stringify(rapido ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: { thinkingLevel: 'low' } } } : cuerpo),
-        signal: AbortSignal.timeout(Math.min(40_000, queda)),
-      });
-    } catch {
-      return new Response('tardó demasiado', { status: 504 });
+  type Res = { modelo: string; datos: Json } | { falla: string; grave?: string };
+  const intentar = async (modelo: string, señal: AbortSignal): Promise<Res> => {
+    let p = 0, reintento = false;
+    while (true) {
+      const queda = 110_000 - (Date.now() - inicio);
+      if (queda < 5000) return { falla: `${modelo}: sin tiempo` };
+      const pensar = PENSAR[p];
+      let res: Response, t: string;
+      try {
+        res = await fetch(`${GEMINI_API}/${encodeURIComponent(modelo)}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave },
+          body: JSON.stringify(pensar ? { ...cuerpo, generationConfig: { ...cuerpo.generationConfig, thinkingConfig: pensar } } : cuerpo),
+          signal: AbortSignal.any([señal, AbortSignal.timeout(Math.min(45_000, queda))]),
+        });
+        t = await res.text();
+      } catch {
+        return { falla: señal.aborted ? `${modelo}: cancelado` : `${modelo}: 504 tardó demasiado` };
+      }
+      if (res.status === 400 && /thinking/i.test(t) && p < PENSAR.length - 1) { p++; continue; }
+      if ((res.status === 503 || res.status === 500) && !reintento) { reintento = true; await sleep(1500); continue; }
+      if (res.status === 404) return { falla: `${modelo}: no disponible` };
+      if (res.status === 429) return { falla: `${modelo}: cupo` };
+      if (res.status === 400 && /api.?key/i.test(t)) return { falla: modelo, grave: 'Gemini no aceptó la llave. Revisa la llave de Gemini en Configuración.' };
+      if (res.status === 403) return { falla: modelo, grave: 'Gemini no dejó usar la llave (permiso negado). Revisa la llave de Gemini en Configuración.' };
+      if (!res.ok) return { falla: `${modelo}: ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 160)}` };
+      const j = JSON.parse(t);
+      const texto = lista(j?.candidates?.[0]?.content?.parts).filter((x) => !x.thought).map((x) => txt(x.text)).join('');
+      const limpio = texto.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+      try { return { modelo, datos: JSON.parse(limpio) as Json }; } catch { return { falla: `${modelo}: respuesta ilegible` }; }
     }
   };
-  for (const modelo of MODELOS) {
-    if (Date.now() - inicio > 105_000) break;
-    let res = await pedir(modelo, true);
-    let t = await res.text();
-    if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); }
-    // Google ocupado: un segundo intento después de una pausa corta, y si no, el siguiente modelo.
-    if (res.status === 503 || res.status === 500) { await sleep(2500); res = await pedir(modelo, true); t = await res.text(); if (res.status === 400 && /thinking/i.test(t)) { res = await pedir(modelo, false); t = await res.text(); } }
-    if (res.status === 404) { fallas.push(`${modelo}: no disponible`); continue; }
-    if (res.status === 429) { fallas.push(`${modelo}: cupo`); continue; } // cada modelo tiene su propio cupo gratis
-    if (res.status === 400 && /api.?key/i.test(t)) throw new Error('Gemini no aceptó la llave. Revisa la llave de Gemini en Configuración.');
-    if (res.status === 403) throw new Error('Gemini no dejó usar la llave (permiso negado). Revisa la llave de Gemini en Configuración.');
-    if (!res.ok) { fallas.push(`${modelo}: ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 160)}`); continue; }
-    const j = JSON.parse(t);
-    const texto = lista(j?.candidates?.[0]?.content?.parts).map((p) => txt(p.text)).join('');
-    const limpio = texto.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-    try { return { modelo, datos: JSON.parse(limpio) as Json }; } catch { throw new Error('Gemini respondió algo que no se pudo leer. Intenta con una foto más clara.'); }
-  }
+  const fallas: string[] = [];
+  const correr = async (modelos: string[]) => {
+    const ctl = new AbortController();
+    const intentos = modelos.map((m) => intentar(m, ctl.signal).then((r) => {
+      if ('datos' in r) { ctl.abort(); return r; }
+      fallas.push(r.falla); if (r.grave) { ctl.abort(); throw new Error(r.grave); }
+      return Promise.reject(new Error(r.falla));
+    }));
+    try { return await Promise.any(intentos); } catch (e) {
+      const grave = e instanceof AggregateError ? e.errors.find((x) => /Revisa la llave/.test(String(x?.message))) : e;
+      if (grave) throw grave;
+      return null;
+    }
+  };
+  const r = (await correr(MODELOS.slice(0, 2))) ?? (await correr(MODELOS.slice(2, 4))) ?? null;
+  if (r) { console.log('gemini', r.modelo, `${((Date.now() - inicio) / 1000).toFixed(1)} s`, fallas.join(' | ')); return r; }
   console.error('gemini', fallas);
+  if (fallas.some((f) => /ilegible/.test(f))) throw new Error('Gemini respondió algo que no se pudo leer. Intenta con una foto más clara.');
   if (fallas.length && fallas.every((f) => /: (cupo|no disponible)$/.test(f))) throw new Error('Se usó todo el cupo gratis de Gemini por ahora. Espera un minuto y vuelve a intentar.');
   if (fallas.some((f) => /: 50[034] /.test(f))) throw new Error('Google (Gemini) está muy ocupado en este momento. Espera un minuto y vuelve a intentar.');
   throw new Error(`Gemini no pudo leer la foto (${fallas.join(' | ') || 'sin respuesta'}).`);
@@ -445,9 +464,9 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
   const segundos = (Date.now() - t0) / 1000;
   const filas = lista(datos.renglones).slice(0, 200);
-  // Parecidos de cada renglón, de 6 en 6 a la vez.
+  // Parecidos de cada renglón, de 12 en 12 a la vez.
   const grupos: Art[][] = [];
-  for (let i = 0; i < filas.length; i += 6) grupos.push(...await Promise.all(filas.slice(i, i + 6).map((r) => parecidos(cuenta, r))));
+  for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
   const ids = [...new Set(grupos.flat().map((a) => a.id))];
   const u30 = new Map<number, number>();
   for (let i = 0; i < ids.length; i += 300) {
@@ -465,6 +484,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
       articulo: elegido, opciones: cands,
     };
   });
+  console.log('leer', modo, `${filas.length} renglones`, `gemini ${segundos.toFixed(1)} s`, `total ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   return {
     ok: true, modelo, modo, catalogo: ids.length, tiempos: { gemini: segundos, total: (Date.now() - t0) / 1000 },
     leido: { tipo: modo === 'estante' ? 'estante' : txt(datos.tipo), proveedor: datos.proveedor ?? null, numero: txt(datos.numero_documento) || null, fecha: txt(datos.fecha) || null, incluye_iva: datos.precios_incluyen_iva ?? null, total: numOnull(datos.total), notas: txt(datos.notas) || null },

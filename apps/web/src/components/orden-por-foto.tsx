@@ -110,17 +110,17 @@ export async function llamar<T>(cuerpo: Record<string, unknown>): Promise<T & { 
   }
 }
 
-/** Foto → base64 JPEG de máximo 1.600 px (las fotos del celular pesan mucho). Los PDF pasan tal cual. */
+/** Foto → base64 JPEG de máximo 1.400 px (las fotos del celular pesan mucho). Los PDF pasan tal cual. */
 async function preparar(archivo: File): Promise<{ tipo: string; datos: string }> {
   const base64 = (b: Blob) => new Promise<string>((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = mal; r.readAsDataURL(b); });
   if (archivo.type === "application/pdf") return { tipo: "application/pdf", datos: await base64(archivo) };
   try {
     const img = await createImageBitmap(archivo);
-    const escala = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const escala = Math.min(1, 1400 / Math.max(img.width, img.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(img.width * escala); canvas.height = Math.round(img.height * escala);
     canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((ok, mal) => canvas.toBlob((b) => (b ? ok(b) : mal(new Error("foto"))), "image/jpeg", 0.85));
+    const blob = await new Promise<Blob>((ok, mal) => canvas.toBlob((b) => (b ? ok(b) : mal(new Error("foto"))), "image/jpeg", 0.78));
     return { tipo: "image/jpeg", datos: await base64(blob) };
   } catch {
     return { tipo: archivo.type || "image/jpeg", datos: await base64(archivo) };
