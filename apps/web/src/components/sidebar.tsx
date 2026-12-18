@@ -155,7 +155,7 @@ export function Sidebar({ acceso, email, ultimoSync, sociedad, sociedades, vista
         {soloFide ? <span /> : (
           <span className="flex items-center gap-1.5 text-xs text-muted" title="Última sincronización con Effi">
             <span className="pulso size-1.5 rounded-full bg-green shadow-[0_0_8px_var(--green)]" />
-            Effi {ultimoSync}
+            {ultimoSync === "sin datos" ? "Sin datos aún" : `Actualizado ${ultimoSync}`}
           </span>
         )}
         <div className="flex items-center gap-1.5">

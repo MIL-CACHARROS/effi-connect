@@ -9,7 +9,7 @@ const mono = Space_Mono({ variable: "--font-space-mono", subsets: ["latin"], wei
 
 export const metadata: Metadata = {
   title: "Mil Cacharros Connect",
-  description: "Guías, estados, novedades y dinero de Effi en vivo.",
+  description: "Mil Cacharros: innovación y servicio al alcance de su bolsillo.",
   // En iPhone: "Agregar a pantalla de inicio" abre el panel como app, sin la barra de Safari.
   appleWebApp: { capable: true, title: "Mil Cacharros", statusBarStyle: "default" },
 };
