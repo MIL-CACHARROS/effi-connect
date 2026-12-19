@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { ipDe, ipPermitida } from "@/lib/ip";
 
 // Refresca la sesión de Supabase en cada request y manda al login a quien no la tenga.
 export async function proxy(request: NextRequest) {
@@ -50,6 +51,24 @@ export async function proxy(request: NextRequest) {
     url.pathname = "/login";
     url.search = "";
     return NextResponse.redirect(url);
+  }
+  // Restricción por IP (la pone el dueño en Usuarios): fuera de la red autorizada solo ve /bloqueado.
+  if (data?.claims && !enLogin && !ruta.startsWith("/api/")) {
+    const { data: ips } = await supabase.rpc("app_mis_ips");
+    const ok = ipPermitida(ipDe(request.headers), Array.isArray(ips) ? (ips as string[]) : []);
+    if (ruta.startsWith("/bloqueado")) {
+      if (!ok) return response;
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    if (!ok) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/bloqueado";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
   }
   if (data?.claims && enLogin) {
     const url = request.nextUrl.clone();

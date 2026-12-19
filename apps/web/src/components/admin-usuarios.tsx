@@ -20,7 +20,7 @@ import { llamar } from "@/components/orden-por-foto";
 type Permiso = { cuenta: string; modulos: string[]; sucursales?: number[]; sucursal_principal?: number | null };
 type UsuarioAdmin = {
   user_id: string; email: string; nombre: string | null; cedula: string | null; rol: Rol; activo: boolean; sociedades: string[];
-  nombres?: string | null; apellidos?: string | null; tipo_doc?: string | null; celular?: string | null; perfil?: string | null;
+  nombres?: string | null; apellidos?: string | null; tipo_doc?: string | null; celular?: string | null; perfil?: string | null; ips?: string[];
   creado_en: string; aprobado_por: string | null; aprobado_en: string | null; ultimo_ingreso: string | null; permisos: Permiso[];
 };
 type Cuenta = { slug: string; nombre: string; tipo: "tienda" | "proveeduria"; pais: string; sociedad: string; empresa_id?: number | null };
@@ -223,6 +223,7 @@ function Persona({ u }: { u: UsuarioAdmin }) {
           <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: r.color, background: "rgba(127,127,127,.10)" }}>{r.texto}</span>
         )}
         {!u.activo && <span className="rounded-full bg-red/15 px-2 py-0.5 text-[11px] font-semibold text-red">Inactivo</span>}
+        {(u.ips ?? []).length > 0 && u.rol !== "owner" && <span className="rounded-full bg-amber/15 px-2 py-0.5 text-[11px] font-semibold text-amber" title={(u.ips ?? []).join(", ")}>Solo desde IP de la tienda</span>}
       </div>
       <div className="mt-0.5 text-xs text-muted">
         {u.email}{u.cedula ? ` · ${u.tipo_doc ?? "CC"} ${u.cedula}` : ""}{u.celular ? ` · ${u.celular}` : ""}
@@ -294,9 +295,22 @@ function Ficha({ modo, u, datos, onListo, onCancelar }: {
   const [modulos, setModulos] = useState<string[]>(base ? [...new Set(base.permisos.flatMap((p) => p.modulos))] : []);
   const [sucs, setSucs] = useState<Record<string, number[]>>(Object.fromEntries((base?.permisos ?? []).map((p) => [p.cuenta, p.sucursales ?? []])));
   const [principal, setPrincipal] = useState<Record<string, number | null>>(Object.fromEntries((base?.permisos ?? []).map((p) => [p.cuenta, p.sucursal_principal ?? null])));
+  const [restringir, setRestringir] = useState((base?.ips ?? []).length > 0);
+  const [ips, setIps] = useState((base?.ips ?? []).join("\n"));
+  const [leyendoIp, setLeyendoIp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [rechazar, setRechazar] = useState(false);
+  const listaIps = ips.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  async function miIp() {
+    setLeyendoIp(true);
+    try {
+      const r = await fetch("/api/mi-ip", { cache: "no-store" });
+      const j = await r.json();
+      if (j.ip && !listaIps.includes(j.ip)) setIps([...listaIps, j.ip].join("\n"));
+    } catch { setError("No se pudo leer la IP de este internet. Intenta de nuevo."); }
+    setLeyendoIp(false);
+  }
 
   const tipo = rol === "proveedor" ? "proveeduria" : "tienda";
   const porSociedad = useMemo(() => {
@@ -328,6 +342,7 @@ function Ficha({ modo, u, datos, onListo, onCancelar }: {
     if (rol !== "socio" && !elegidas.length) return setError("Elige al menos una empresa.");
     if (rol !== "socio" && !modulos.length) return setError("Elige un perfil o marca al menos un módulo.");
     if (rol === "socio" && !sociedades.length) return setError("Elige al menos una sociedad.");
+    if (restringir && !listaIps.length) return setError("Escribe la IP autorizada o toca «Usar la IP de donde estoy ahora».");
 
     setGuardando(true);
     const sb = createClient();
@@ -357,6 +372,7 @@ function Ficha({ modo, u, datos, onListo, onCancelar }: {
         p_user_id: id, p_nombres: nombres, p_apellidos: apellidos, p_tipo_doc: tipoDoc, p_cedula: cedula.replace(/[\s.]/g, ""),
         p_celular: celular, p_perfil: rol === "socio" ? "" : perfil,
       }),
+      () => sb.rpc("app_admin_ips", { p_user_id: id, p_ips: restringir ? listaIps : [] }),
       ...(rol === "socio" ? [] : elegidas.flatMap((c) => [
         () => sb.rpc("app_admin_sucursales", { p_user_id: id, p_cuenta: c, p_sucursales: conSucursales ? sucs[c] ?? [] : [] }),
         () => sb.rpc("app_admin_sucursal_principal", { p_user_id: id, p_cuenta: c, p_sucursal: principal[c] ?? 0 }),
@@ -484,6 +500,25 @@ function Ficha({ modo, u, datos, onListo, onCancelar }: {
           </div>
         </>
       )}
+
+      <div>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={restringir} onChange={(e) => setRestringir(e.target.checked)} className="size-4 accent-[#d71920]" />
+          Restringir acceso por dirección IP
+        </label>
+        <p className="mt-1 text-[11px] text-muted">Solo podrá entrar desde el internet de la tienda (wifi o cable). Con datos del celular u otra red el panel no lo deja entrar.</p>
+        {restringir && (
+          <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-start">
+            <label className={ETIQUETA}>IP autorizada (una por línea; puedes poner varias tiendas)*
+              <textarea value={ips} onChange={(e) => setIps(e.target.value)} rows={2} placeholder="181.50.120.33" spellCheck={false} className={`${CAMPO} font-mono`} />
+            </label>
+            <button type="button" onClick={miIp} disabled={leyendoIp} className="mt-5 rounded-full border border-line px-3 py-2 text-xs font-semibold text-muted hover:text-text disabled:opacity-60">
+              {leyendoIp ? "Leyendo…" : "Usar la IP de donde estoy ahora"}
+            </button>
+            <p className="text-[11px] text-amber sm:col-span-2">Toca el botón estando conectado al internet de la tienda. Si el internet no tiene IP fija, puede cambiar (por ejemplo al reiniciar el módem): ese día la persona verá su IP nueva en pantalla y tú la actualizas aquí.</p>
+          </div>
+        )}
+      </div>
 
       <div>
         <button type="button" onClick={() => setOtroAcceso(!otroAcceso)} className="text-xs text-muted underline">
