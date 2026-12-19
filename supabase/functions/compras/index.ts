@@ -8,6 +8,8 @@
 //   { accion: "sucursales", cuenta }    → solo las sucursales (para asignarlas a los usuarios).
 //   { accion: "proveedores", cuenta, texto } → busca proveedores en Effi por nombre o NIT.
 //   { accion: "ventas", cuenta }        → unidades vendidas por artículo en 30 y 90 días (para Inventario).
+//   { accion: "leer_foto", cuenta, modo, foto: { tipo, datos } } → solo Gemini sobre una foto (el panel la pide apenas se toma).
+//   { accion: "leer", cuenta, modo, leido, modelo }         → lo que Gemini sacó de varias fotos, ya juntado: solo se cruza con Effi.
 //   { accion: "leer", cuenta, modo, fotos: [{ tipo, datos }] }
 //                                       → modo "documento": Gemini lee la factura o la lista del proveedor y se busca
 //                                         el proveedor en Effi. Modo "estante": Gemini cuenta lo que se ve en el
@@ -470,12 +472,13 @@ async function parecidos(cuenta: string, r: Json): Promise<Art[]> {
   return [...out.values()];
 }
 
-async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante') {
+async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante', yaLeido?: { modelo: string; datos: Json }) {
   const t0 = Date.now();
   const c = encodeURIComponent(cuenta);
-  const { modelo, datos } = await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
+  // Si el panel ya leyó las fotos una por una (por detrás, mientras se tomaban), solo falta cruzar con Effi.
+  const { modelo, datos } = yaLeido ?? await gemini(llave, fotos, modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
   const segundos = (Date.now() - t0) / 1000;
-  const filas = lista(datos.renglones).slice(0, 200);
+  const filas = lista(datos.renglones).slice(0, 300);
   // El proveedor se busca en Effi al mismo tiempo que los productos.
   const proveedorP = modo === 'estante' ? Promise.resolve({ elegido: null, opciones: [] }) : buscarProveedor(effi, datos.proveedor ?? {});
   proveedorP.catch(() => {}); // si algo falla antes de esperarlo, que no tumbe la función
@@ -681,7 +684,24 @@ Deno.serve(async (req) => {
         if (status === 401 || status === 403) return json(200, { ok: false, mensaje: 'La API key no tiene permiso para consultar proveedores.' });
         return json(200, { ok: true, proveedores: lista(j?.data).map((r) => ({ codigo: entero(r.tercero ?? r.codigo), nombre: txt(r.nombre), nit: txt(r.id) })).filter((x) => x.codigo != null) });
       }
+      case 'leer_foto': {
+        // Una sola foto, solo Gemini (sin cruzar con Effi): el panel la pide apenas se toma la foto.
+        if (!llaves.gemini) return json(400, { ok: false, mensaje: 'Falta la llave de Gemini. El dueño la pone en Configuración.' });
+        const f = { tipo: txt(b.foto?.tipo), datos: txt(b.foto?.datos) };
+        if (!/^image\/(jpeg|png|webp|heic|heif)$|^application\/pdf$/.test(f.tipo)) return json(400, { ok: false, mensaje: 'Solo fotos (JPG, PNG, WEBP) o PDF.' });
+        if (!f.datos || f.datos.length > MAX_FOTO_BYTES || !/^[A-Za-z0-9+/=]+$/.test(f.datos)) return json(400, { ok: false, mensaje: 'La foto es muy grande o no se pudo leer.' });
+        const t0 = Date.now();
+        const r = await gemini(llaves.gemini, [f], b.modo === 'estante' ? INSTRUCCIONES_ESTANTE : INSTRUCCIONES);
+        console.log('leer_foto', r.modelo, `${((Date.now() - t0) / 1000).toFixed(1)} s`, `${lista(r.datos.renglones).length} renglones`);
+        return json(200, { ok: true, modelo: r.modelo, datos: r.datos });
+      }
       case 'leer': {
+        // Fotos ya leídas en el panel: llega lo que Gemini sacó de todas, juntado, y aquí solo se cruza con Effi.
+        if (b.leido && typeof b.leido === 'object') {
+          const d = b.leido as Json;
+          const datos = { ...d, renglones: lista(d.renglones).slice(0, 300) };
+          return json(200, await leer(effi, cuenta, '', [], b.modo === 'estante' ? 'estante' : 'documento', { modelo: txt(b.modelo) || 'gemini', datos }));
+        }
         if (!llaves.gemini) return json(400, { ok: false, mensaje: 'Falta la llave de Gemini. El dueño la pone en Configuración.' });
         const fotos = lista(b.fotos).slice(0, MAX_FOTOS).map((f) => ({ tipo: txt(f.tipo), datos: txt(f.datos) }));
         if (!fotos.length) return json(400, { ok: false, mensaje: 'Sube al menos una foto.' });

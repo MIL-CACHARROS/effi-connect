@@ -127,6 +127,31 @@ async function preparar(archivo: File): Promise<{ tipo: string; datos: string }>
   }
 }
 
+const MAX_FOTOS = 15;
+type FotoLeida = { ok: boolean; mensaje?: string; modelo?: string; datos?: Record<string, unknown> };
+
+/** Junta lo que Gemini leyó de varias fotos en una sola lectura. Un producto repetido (misma referencia,
+ *  descripción y costo) se suma en un solo renglón. */
+function juntar(leidas: Record<string, unknown>[]) {
+  const primero = <T,>(k: string) => (leidas.map((d) => d[k]).find((v) => v != null && v !== "") ?? null) as T | null;
+  const renglones = new Map<string, Record<string, unknown>>();
+  for (const d of leidas) {
+    for (const r of (Array.isArray(d.renglones) ? d.renglones : []) as Record<string, unknown>[]) {
+      const clave = [r.referencia, r.descripcion, r.costo_unitario].map((x) => String(x ?? "").trim().toLowerCase()).join("|");
+      const ya = renglones.get(clave);
+      if (ya) ya.cantidad = (Number(ya.cantidad) || 0) + (Number(r.cantidad) || 0);
+      else renglones.set(clave, { ...r });
+    }
+  }
+  const notas = leidas.map((d) => d.notas).filter(Boolean).join(" · ");
+  const prov = leidas.map((d) => d.proveedor as Record<string, unknown> | null).find((p) => p && (p.nombre || p.nit)) ?? null;
+  return {
+    tipo: primero<string>("tipo"), proveedor: prov, numero_documento: primero<string>("numero_documento"), fecha: primero<string>("fecha"),
+    precios_incluyen_iva: primero<boolean>("precios_incluyen_iva"), total: leidas.length === 1 ? leidas[0].total ?? null : null,
+    notas: notas || null, renglones: [...renglones.values()],
+  };
+}
+
 function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Art) => void }) {
   const [texto, setTexto] = useState("");
   const [res, setRes] = useState<Art[]>([]);
@@ -174,6 +199,10 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   const [cargando, setCargando] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fotos, setFotos] = useState<File[]>([]);
+  // Cada foto se empieza a leer apenas se toma (por detrás), así al tocar "Leer" casi todo está listo.
+  const lecturas = useRef(new Map<File, { modo: Modo; promesa: Promise<FotoLeida>; listo: boolean }>());
+  const activos = useRef(0);
+  const [, setAvance] = useState(0); // para refrescar "leídas X de Y"
   const [lectura, setLectura] = useState<Lectura | null>(null);
   const [proveedor, setProveedor] = useState<Proveedor | null>(null);
   const [buscaProv, setBuscaProv] = useState("");
@@ -244,7 +273,7 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   }
 
   function reiniciar() {
-    setFotos([]); setLectura(null); setProveedor(null); setProvs([]); setBuscaProv(""); setNuevoProv(false); setLineas([]); setResultado(null); setClave(nuevaClave());
+    setFotos([]); lecturas.current.clear(); setLectura(null); setProveedor(null); setProvs([]); setBuscaProv(""); setNuevoProv(false); setLineas([]); setResultado(null); setClave(nuevaClave());
     setCab((c) => ({ ...c, entrega: "", observacion: "" })); setConIva(false);
     if (archivo.current) archivo.current.value = "";
     if (camara.current) camara.current.value = "";
@@ -253,12 +282,50 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
   const ivaDe = (ids: Id[]) => (maestros?.impuestos.find((i) => ids.includes(i.id))?.id ?? null);
   const tasaDe = (id: Id | null) => (id == null ? 0 : maestros?.impuestos.find((i) => i.id === id)?.tasa ?? 0);
 
+  function leerPorDetras(f: File, m: Modo) {
+    const l = { modo: m, listo: false, promesa: null as unknown as Promise<FotoLeida> };
+    l.promesa = (async (): Promise<FotoLeida> => {
+      // Máximo 3 fotos a la vez hacia Gemini, para no gastar de golpe el cupo gratis por minuto.
+      while (activos.current >= 3) await new Promise((ok) => setTimeout(ok, 150));
+      activos.current++;
+      try {
+        return await llamar<FotoLeida>({ accion: "leer_foto", cuenta, modo: m, foto: await preparar(f) });
+      } finally {
+        activos.current--; l.listo = true; setAvance((n) => n + 1);
+      }
+    })();
+    lecturas.current.set(f, l);
+  }
+
+  function sumarFotos(nuevas: File[]) {
+    const todas = [...fotos, ...nuevas].slice(0, MAX_FOTOS);
+    for (const f of todas) if (!lecturas.current.has(f)) leerPorDetras(f, modo);
+    setFotos(todas);
+  }
+
   async function leer() {
     if (!fotos.length) return;
-    setError(null); setResultado(null); setCargando("Leyendo la foto con Gemini… puede tardar hasta un minuto.");
-    const r = await llamar<Lectura>({ accion: "leer", cuenta, modo, fotos: await Promise.all(fotos.map(preparar)) });
+    // Lo leído por detrás sirve si se leyó en el mismo modo; si no, se vuelve a leer.
+    for (const f of fotos) { const l = lecturas.current.get(f); if (!l || l.modo !== modo) leerPorDetras(f, modo); }
+    setError(null); setResultado(null);
+    setCargando(fotos.length > 1 ? `Terminando de leer las ${fotos.length} fotos…` : "Leyendo la foto…");
+    let res = await Promise.all(fotos.map((f) => lecturas.current.get(f)!.promesa));
+    // Si alguna falló (Google ocupado, señal), se intenta una vez más solo esa.
+    const malas = fotos.filter((_, i) => !res[i].ok || !res[i].datos);
+    if (malas.length) {
+      for (const f of malas) leerPorDetras(f, modo);
+      res = await Promise.all(fotos.map((f) => lecturas.current.get(f)!.promesa));
+    }
+    const falla = res.find((x) => !x.ok || !x.datos);
+    if (falla) { setCargando(null); setError(falla.mensaje ?? "No se pudo leer alguna foto. Toca Leer otra vez."); return; }
+    setCargando("Buscando los productos en Effi…");
+    const r = await llamar<Lectura>({ accion: "leer", cuenta, modo, modelo: res[0].modelo, leido: juntar(res.map((x) => x.datos!)) });
     setCargando(null);
     if (!r.ok) { setError(r.mensaje ?? "No se pudo leer la foto."); return; }
+    mostrar(r);
+  }
+
+  function mostrar(r: Lectura & { ok: boolean }) {
     setLectura(r);
     setProveedor(r.proveedor.elegido);
     setProvs(r.proveedor.opciones);
@@ -428,22 +495,22 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
           </div>
           <p className="text-sm">{modo === "estante"
             ? "1. Toma la foto del estante o de la bodega. El panel cuenta lo que se ve y te sugiere cuánto pedir según lo que vendes. Revisa siempre las cantidades: la IA se puede equivocar al contar."
-            : "1. Toma la foto de la factura, la cotización o la lista del proveedor (hasta 4 fotos si tiene varias hojas)."}</p>
+            : "1. Toma la foto de la factura, la cotización o la lista del proveedor (hasta 15 fotos si tiene varias hojas). Cada foto se empieza a leer apenas la tomas."}</p>
           <div className="grid gap-2 sm:flex sm:flex-wrap">
-            {/* La cámara del celular se abre directo; cada foto se suma (hasta 4, para facturas de varias hojas). */}
+            {/* La cámara del celular se abre directo; cada foto se suma (hasta 15, para facturas de varias hojas). */}
             <label className="btn-primary inline-flex cursor-pointer items-center justify-center gap-2 px-5 py-3 text-base font-semibold">
               <Camera size={20} /> {fotos.length ? "Tomar otra foto" : "Tomar foto"}
               <input ref={camara} type="file" accept="image/*" capture="environment" className="sr-only"
-                onChange={(e) => { const f = Array.from(e.target.files ?? []); setFotos((xs) => [...xs, ...f].slice(0, 4)); e.target.value = ""; }} />
+                onChange={(e) => { sumarFotos(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             </label>
             <label className={`${BOTON} cursor-pointer justify-center py-3`}>
               <ImageIcon size={16} /> Elegir de la galería o un archivo
               <input ref={archivo} type="file" accept="image/*,application/pdf" multiple className="sr-only"
-                onChange={(e) => { const f = Array.from(e.target.files ?? []); setFotos((xs) => [...xs, ...f].slice(0, 4)); e.target.value = ""; }} />
+                onChange={(e) => { sumarFotos(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             </label>
           </div>
           {fotos.length > 0 && (
-            <p className="text-sm">📎 {fotos.length === 1 ? "1 foto lista" : `${fotos.length} fotos listas`} <button onClick={() => setFotos([])} className="ml-2 text-xs underline">Quitar</button></p>
+            <p className="text-sm">📎 {fotos.length === 1 ? "1 foto" : `${fotos.length} fotos`}{fotos.length >= MAX_FOTOS ? " (máximo)" : ""} · {(() => { const n = fotos.filter((f) => lecturas.current.get(f)?.listo).length; return n >= fotos.length ? "ya leídas ✓" : `leídas ${n} de ${fotos.length}…`; })()} <button onClick={() => { setFotos([]); lecturas.current.clear(); }} className="ml-2 text-xs underline">Quitar</button></p>
           )}
           <button onClick={leer} disabled={!fotos.length || !!cargando} className={`${BOTON} w-full justify-center py-3 text-base sm:w-auto`}>2. Leer {fotos.length > 1 ? "las fotos" : "la foto"}</button>
         </section>
