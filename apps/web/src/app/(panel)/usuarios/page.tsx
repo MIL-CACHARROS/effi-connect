@@ -15,7 +15,7 @@ export default async function UsuariosPage() {
       <div className="pt-8 mb-6">
         <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight">👥 Usuarios y permisos</h1>
         <p className="text-sm text-muted mt-1.5">
-          Comparte el link de registro; cada persona queda pendiente hasta que tú le digas qué sociedad, tiendas y módulos puede ver.
+          Crea aquí a las personas de tu equipo con su perfil, su empresa y su sucursal. Cada una solo ve lo que le des.
         </p>
       </div>
       {error && <p className="text-sm text-red mb-4">{error.message}</p>}
