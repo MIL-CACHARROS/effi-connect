@@ -500,20 +500,23 @@ async function parecidos(cuenta: string, r: Json): Promise<Art[]> {
 async function parecidosTodos(cuenta: string, filas: Json[]): Promise<Art[][]> {
   const c = encodeURIComponent(cuenta);
   let porFila: { fila: number; ids: number[] }[];
+  const t0 = Date.now();
   try {
-    porFila = await rpc('compras_parecidos', {
-      p_cuenta: cuenta,
-      p_filas: filas.map((r, i) => ({
-        i, ref: txt(r.referencia).replace(/[^A-Za-z0-9-]/g, '') || null, cod: soloDigitos(txt(r.codigo_barras)) || null,
-        texto: [txt(r.descripcion), txt(r.referencia)].filter(Boolean).join(' ').slice(0, 200) || null,
-      })),
-    }) ?? [];
+    const todas = filas.map((r, i) => ({
+      i, ref: txt(r.referencia).replace(/[^A-Za-z0-9-]/g, '') || null, cod: soloDigitos(txt(r.codigo_barras)) || null,
+      texto: [txt(r.descripcion), txt(r.referencia)].filter(Boolean).join(' ').slice(0, 200) || null,
+    }));
+    // De 8 renglones por consulta, todas a la vez: la base trabaja en paralelo.
+    const partes: (typeof todas)[] = [];
+    for (let i = 0; i < todas.length; i += 8) partes.push(todas.slice(i, i + 8));
+    porFila = (await Promise.all(partes.map((p) => rpc('compras_parecidos', { p_cuenta: cuenta, p_filas: p })))).flatMap((x) => x ?? []);
   } catch (e) {
     console.error('compras_parecidos', String(e).slice(0, 200));
     const grupos: Art[][] = [];
     for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
     return grupos;
   }
+  const tRpc = Date.now();
   const ids = [...new Set(porFila.flatMap((x) => x.ids ?? []))];
   const arts = new Map<number, Art>();
   const u30 = new Map<number, number>();
@@ -521,7 +524,9 @@ async function parecidosTodos(cuenta: string, filas: Json[]): Promise<Art[][]> {
     tabla(`inv_articulos?cuenta=eq.${c}&id=in.(${parte.join(',')})&select=${SELECT_ART}`).then((xs) => { for (const a of xs) arts.set(Number(a.id), a as Art); }),
     tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${parte.join(',')})&select=articulo,unidades`).then((xs) => { for (const v of xs) u30.set(Number(v.articulo), num(v.unidades)); }),
   ]));
+  const tBase = Date.now();
   const grupos: Art[][] = filas.map(() => []);
+  console.log('parecidos', `${filas.length} renglones`, `consulta ${((tRpc - t0) / 1000).toFixed(1)} s`, `datos ${((tBase - tRpc) / 1000).toFixed(1)} s`, `${ids.length} artículos`);
   for (const x of porFila) {
     // Cada renglón con su propia copia: candidatos() guarda datos de trabajo en el artículo.
     grupos[x.fila] = (x.ids ?? []).map((id) => arts.get(Number(id))).filter((a): a is Art => !!a).map((a) => ({ ...a, u30: u30.get(a.id) ?? 0 }));
