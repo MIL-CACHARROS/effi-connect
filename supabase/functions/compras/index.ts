@@ -472,6 +472,40 @@ async function parecidos(cuenta: string, r: Json): Promise<Art[]> {
   return [...out.values()];
 }
 
+/** Parecidos de todos los renglones en una sola consulta a la base (y sus datos y ventas en dos más).
+ *  Si la consulta nueva no está (base sin actualizar), se busca renglón por renglón como antes. */
+async function parecidosTodos(cuenta: string, filas: Json[]): Promise<Art[][]> {
+  const c = encodeURIComponent(cuenta);
+  let porFila: { fila: number; ids: number[] }[];
+  try {
+    porFila = await rpc('compras_parecidos', {
+      p_cuenta: cuenta,
+      p_filas: filas.map((r, i) => ({
+        i, ref: txt(r.referencia).replace(/[^A-Za-z0-9-]/g, '') || null, cod: soloDigitos(txt(r.codigo_barras)) || null,
+        texto: [txt(r.descripcion), txt(r.referencia)].filter(Boolean).join(' ').slice(0, 200) || null,
+      })),
+    }) ?? [];
+  } catch (e) {
+    console.error('compras_parecidos', String(e).slice(0, 200));
+    const grupos: Art[][] = [];
+    for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r))));
+    return grupos;
+  }
+  const ids = [...new Set(porFila.flatMap((x) => x.ids ?? []))];
+  const arts = new Map<number, Art>();
+  const u30 = new Map<number, number>();
+  await Promise.all(Array.from({ length: Math.ceil(ids.length / 300) }, (_, k) => ids.slice(k * 300, k * 300 + 300)).flatMap((parte) => [
+    tabla(`inv_articulos?cuenta=eq.${c}&id=in.(${parte.join(',')})&select=${SELECT_ART}`).then((xs) => { for (const a of xs) arts.set(Number(a.id), a as Art); }),
+    tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${parte.join(',')})&select=articulo,unidades`).then((xs) => { for (const v of xs) u30.set(Number(v.articulo), num(v.unidades)); }),
+  ]));
+  const grupos: Art[][] = filas.map(() => []);
+  for (const x of porFila) {
+    // Cada renglón con su propia copia: candidatos() guarda datos de trabajo en el artículo.
+    grupos[x.fila] = (x.ids ?? []).map((id) => arts.get(Number(id))).filter((a): a is Art => !!a).map((a) => ({ ...a, u30: u30.get(a.id) ?? 0 }));
+  }
+  return grupos;
+}
+
 async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: string; datos: string }[], modo: 'documento' | 'estante', yaLeido?: { modelo: string; datos: Json }) {
   const t0 = Date.now();
   const c = encodeURIComponent(cuenta);
@@ -482,19 +516,7 @@ async function leer(effi: Effi, cuenta: string, llave: string, fotos: { tipo: st
   // El proveedor se busca en Effi al mismo tiempo que los productos.
   const proveedorP = modo === 'estante' ? Promise.resolve({ elegido: null, opciones: [] }) : buscarProveedor(effi, datos.proveedor ?? {});
   proveedorP.catch(() => {}); // si algo falla antes de esperarlo, que no tumbe la función
-  // Parecidos de cada renglón (de 12 en 12 a la vez); las ventas de 30 días de cada uno se piden apenas llegan.
-  const ventas = async (arts: Art[]) => {
-    const ids = [...new Set(arts.map((a) => a.id))];
-    if (!ids.length) return arts;
-    const u30 = new Map<number, number>();
-    for (let i = 0; i < ids.length; i += 300) {
-      for (const v of await tabla(`inv_ventas?cuenta=eq.${c}&dias=eq.30&articulo=in.(${ids.slice(i, i + 300).join(',')})&select=articulo,unidades`)) u30.set(Number(v.articulo), num(v.unidades));
-    }
-    for (const a of arts) a.u30 = u30.get(a.id) ?? 0;
-    return arts;
-  };
-  const grupos: Art[][] = [];
-  for (let i = 0; i < filas.length; i += 12) grupos.push(...await Promise.all(filas.slice(i, i + 12).map((r) => parecidos(cuenta, r).then(ventas))));
+  const grupos = await parecidosTodos(cuenta, filas);
   const tBusca = Date.now();
   const ids = [...new Set(grupos.flat().map((a) => a.id))];
   const tVentas = Date.now();
