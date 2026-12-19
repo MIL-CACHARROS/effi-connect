@@ -81,7 +81,7 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
       <section className="card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-lg font-semibold">Empresas de Effi</h2>
+            <h2 className="font-display text-lg font-semibold">Empresas Mil Cacharros</h2>
             <p className="text-xs text-muted mt-0.5">Cada bloque es una empresa distinta, con su ID de Effi y todo lo suyo adentro.</p>
           </div>
           {!agregando && (
