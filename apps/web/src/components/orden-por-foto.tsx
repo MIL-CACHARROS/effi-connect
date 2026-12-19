@@ -289,7 +289,14 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
       while (activos.current >= 3) await new Promise((ok) => setTimeout(ok, 150));
       activos.current++;
       try {
-        return await llamar<FotoLeida>({ accion: "leer_foto", cuenta, modo: m, foto: await preparar(f) });
+        const foto = await preparar(f);
+        // Si Google está ocupado o se acabó el cupo del minuto, se reintenta solo, por detrás, mientras sigues tomando fotos.
+        for (let intento = 0; ; intento++) {
+          const r = await llamar<FotoLeida>({ accion: "leer_foto", cuenta, modo: m, foto });
+          if (r.ok || intento >= 3 || !/cupo|ocupado|lento|conexión/i.test(r.mensaje ?? "")) return r;
+          await new Promise((ok) => setTimeout(ok, 6000 * (intento + 1)));
+          if (lecturas.current.get(f) !== l) return r; // la quitaron
+        }
       } finally {
         activos.current--; l.listo = true; setAvance((n) => n + 1);
       }
@@ -309,15 +316,14 @@ export function OrdenPorFoto({ cuentas, esDueno, modoInicial = "documento" }: { 
     for (const f of fotos) { const l = lecturas.current.get(f); if (!l || l.modo !== modo) leerPorDetras(f, modo); }
     setError(null); setResultado(null);
     setCargando(fotos.length > 1 ? `Terminando de leer las ${fotos.length} fotos…` : "Leyendo la foto…");
-    let res = await Promise.all(fotos.map((f) => lecturas.current.get(f)!.promesa));
-    // Si alguna falló (Google ocupado, señal), se intenta una vez más solo esa.
-    const malas = fotos.filter((_, i) => !res[i].ok || !res[i].datos);
-    if (malas.length) {
-      for (const f of malas) leerPorDetras(f, modo);
-      res = await Promise.all(fotos.map((f) => lecturas.current.get(f)!.promesa));
-    }
+    // Cada foto ya se reintentó sola por detrás si Google estaba ocupado.
+    const res = await Promise.all(fotos.map((f) => lecturas.current.get(f)!.promesa));
     const falla = res.find((x) => !x.ok || !x.datos);
-    if (falla) { setCargando(null); setError(falla.mensaje ?? "No se pudo leer alguna foto. Toca Leer otra vez."); return; }
+    if (falla) {
+      // Las que fallaron se vuelven a mandar, para que el siguiente "Leer" las tenga.
+      fotos.forEach((f, i) => { if (!res[i].ok || !res[i].datos) leerPorDetras(f, modo); });
+      setCargando(null); setError(`${falla.mensaje ?? "No se pudo leer alguna foto."} Las fotos que faltan se siguen leyendo; toca Leer otra vez en un momento.`); return;
+    }
     setCargando("Buscando los productos en Effi…");
     const r = await llamar<Lectura>({ accion: "leer", cuenta, modo, modelo: res[0].modelo, leido: juntar(res.map((x) => x.datos!)) });
     setCargando(null);

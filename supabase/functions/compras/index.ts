@@ -34,7 +34,29 @@ const EFFI_API = 'https://effi.com.co/api';
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models';
 // Los dos primeros se piden A LA VEZ y gana el que responda primero (cada modelo tiene su propio cupo gratis).
 // Flash-Lite es el más rápido; Flash lee mejor las fotos difíciles. Si los dos fallan, se prueban los demás.
-const MODELOS = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-lite-latest,gemini-flash-latest,gemini-2.5-flash-lite,gemini-2.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
+const MODELOS_BASE = (Deno.env.get('GEMINI_MODELO') ?? 'gemini-flash-lite-latest,gemini-flash-latest').split(',').map((m) => m.trim()).filter(Boolean);
+// Google retira modelos seguido: los de respaldo se toman de la lista que Google da hoy para esta llave
+// (los Flash y Flash-Lite que leen fotos, del más nuevo al más viejo). Se guarda una hora.
+let modelosCache: { hasta: number; lista: string[] } | null = null;
+async function modelos(llave: string): Promise<string[]> {
+  if (modelosCache && modelosCache.hasta > Date.now()) return modelosCache.lista;
+  let otros: string[] = [];
+  try {
+    const res = await fetch(`${GEMINI_API}?pageSize=1000`, { headers: { 'x-goog-api-key': llave }, signal: AbortSignal.timeout(4000) });
+    if (res.ok) {
+      const j = await res.json();
+      otros = lista(j?.models)
+        .filter((m) => lista(m.supportedGenerationMethods).includes('generateContent'))
+        .map((m) => txt(m.name).replace(/^models\//, ''))
+        .filter((n) => /^gemini-[\d.]+-flash(-lite)?(-\d+)?$/.test(n))
+        .sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)) || Number(b.includes('lite')) - Number(a.includes('lite')));
+    }
+  } catch { /* sin lista: solo los de base */ }
+  const lista_ = [...new Set([...MODELOS_BASE, ...otros])].slice(0, 6);
+  modelosCache = { hasta: Date.now() + 3600_000, lista: lista_ };
+  console.log('modelos', lista_.join(','));
+  return lista_;
+}
 const MIN_GAP_MS = 560; // 120 peticiones/min por API key
 const PAGINAS_POR_TRAMO = 20;
 const MAX_FOTOS = 4;
@@ -362,10 +384,11 @@ async function gemini(llave: string, fotos: { tipo: string; datos: string }[], i
     fallas.push(r.falla); if (r.grave) { hecho = true; ctl.abort(); throw new Error(r.grave); }
     return Promise.reject(new Error(r.falla));
   });
+  const MODELOS = await modelos(llave);
   const primeros = MODELOS.slice(0, 2).map(lanzar);
   const respaldo = new Promise<Res & { modelo: string; datos: Json }>((ok, mal) => {
     let lanzado = false;
-    const ir = () => { if (lanzado || hecho) return mal(new Error('sin respaldo')); lanzado = true; Promise.any(MODELOS.slice(2).map(lanzar)).then(ok, mal); };
+    const ir = () => { if (lanzado || hecho) return mal(new Error('sin respaldo')); lanzado = true; MODELOS.length > 2 ? Promise.any(MODELOS.slice(2, 5).map(lanzar)).then(ok, mal) : mal(new Error('sin respaldo')); };
     const reloj = setTimeout(ir, 6000);
     // Si los primeros fallan rápido (cupo, ocupado), el respaldo sale enseguida.
     Promise.allSettled(primeros).then(() => { clearTimeout(reloj); ir(); });
