@@ -56,6 +56,12 @@ class Mcp {
     await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'asistente', version: '1' } });
     await this.rpc('notifications/initialized', undefined, true).catch(() => {});
   }
+  async empresa() {
+    const r = await this.rpc('tools/call', { name: 'empresa_contexto', arguments: {} });
+    const texto = r?.result?.content?.[0]?.text;
+    if (r?.result?.isError || !texto) throw new Error(`empresa_contexto: ${String(texto ?? JSON.stringify(r?.error ?? r)).slice(0, 200)}`);
+    return JSON.parse(texto);
+  }
   async indicadores(bloque: string, desde: string, hasta: string, agrupacion?: string) {
     const r = await this.rpc('tools/call', { name: 'indicadores', arguments: { bloque, desde, hasta, ...(agrupacion ? { agrupacion } : {}) } });
     const texto = r?.result?.content?.[0]?.text;
@@ -90,7 +96,24 @@ const RECORTE: Record<string, (d: D) => D> = {
 
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+// Empresa y usuario de Effi detrás de la llave (una vez al día), para mostrarlos en Configuración.
+async function empresa(cuenta: string, key: string) {
+  const [e] = await sb(`effi_empresa?cuenta=eq.${cuenta}&select=actualizado_en`);
+  if (e && Date.now() - Date.parse(e.actualizado_en) < 24 * 3600_000) return;
+  const mcp = new Mcp(key);
+  await mcp.iniciar();
+  const d = await mcp.empresa();
+  await sb('effi_empresa?on_conflict=cuenta', {
+    method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+    body: JSON.stringify({
+      cuenta, empresa_id: d?.empresa?.id ?? null, empresa_nombre: d?.empresa?.nombre ?? null,
+      usuario_nombre: d?.usuario?.nombre ?? null, perfil: d?.usuario?.perfil ?? null, actualizado_en: new Date().toISOString(),
+    }),
+  });
+}
+
 async function refrescar(cuenta: { slug: string; tz_offset_min: number }, key: string) {
+  await empresa(cuenta.slug, key).catch((e) => console.error('empresa', cuenta.slug, String(e).slice(0, 200)));
   const [ult] = await sb(`asis_indicadores?cuenta=eq.${cuenta.slug}&bloque=eq.ventas&select=actualizado_en,sucursal:datos->sucursal`);
   if (ult?.sucursal && Date.now() - Date.parse(ult.actualizado_en) < 25 * 60_000) return { guardados: 0, errores: [], omitido: 'reciente' };
   const hoy = iso(Date.now() + cuenta.tz_offset_min * 60_000), inicioMes = `${hoy.slice(0, 8)}01`;

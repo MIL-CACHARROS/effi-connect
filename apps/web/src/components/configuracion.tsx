@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, KeyRound, Pause, Pencil, Play, Plus, Radio, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { Llave } from "@/components/llaves-compras";
 import { entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import type { ModoFide } from "@/lib/modulos";
@@ -25,6 +26,11 @@ type Cuenta = {
   secretos: string[]; avisos: number; ultimos_avisos: Record<string, string>; pendientes?: Record<string, string>;
 };
 export type DatosConfig = { funciones_listas: boolean; cuentas: Cuenta[] };
+// Qué empresa y qué usuario de Effi hay detrás de cada cuenta (lo lee el asistente con la API key cada día).
+type Empresa = { empresa_id: number | null; empresa_nombre: string | null; usuario_nombre: string | null; perfil: string | null };
+type EstadoCompras = { gemini: boolean; cuentas: { slug: string; llave_compras: boolean }[] };
+// Un color por empresa para que los bloques no se confundan.
+const COLORES = ["#d71920", "#2563eb", "#16a34a", "#9333ea", "#ea580c"];
 
 const CAMPO = "w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm outline-none focus:border-blue";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
@@ -47,6 +53,23 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
     });
   }, [datos.funciones_listas, supabaseUrl, router]);
 
+  // ID de Effi de cada empresa y estado de las llaves de compras (Gemini es una sola para todo el panel).
+  const [empresas, setEmpresas] = useState<Record<string, Empresa>>({});
+  const [compras, setCompras] = useState<EstadoCompras | null>(null);
+  const cargarExtras = async () => {
+    const sb = createClient();
+    const [e, c] = await Promise.all([sb.rpc("app_config_empresas"), sb.rpc("app_config_compras_estado")]);
+    if (!e.error && e.data) setEmpresas(e.data as Record<string, Empresa>);
+    if (!c.error && c.data) setCompras(c.data as EstadoCompras);
+  };
+  useEffect(() => { cargarExtras(); }, []);
+  const guardarLlave = async (fn: string, args: Record<string, string>) => {
+    const { error } = await createClient().rpc(fn, args);
+    if (error) return error.message;
+    await cargarExtras();
+    return null;
+  };
+
   return (
     <div className="space-y-4">
       {errorInicio && (
@@ -58,8 +81,8 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
       <section className="card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-lg font-semibold">Cuentas de Effi</h2>
-            <p className="text-xs text-muted mt-0.5">Una por cada empresa de Effi (por ejemplo, una por país). Puedes conectar varias.</p>
+            <h2 className="font-display text-lg font-semibold">Empresas de Effi</h2>
+            <p className="text-xs text-muted mt-0.5">Cada bloque es una empresa distinta, con su ID de Effi y todo lo suyo adentro.</p>
           </div>
           {!agregando && (
             <button onClick={() => setAgregando(true)} className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm">
@@ -80,11 +103,30 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
 
         {datos.cuentas.length ? (
           <div className="space-y-3">
-            {datos.cuentas.map((c) => <TarjetaCuenta key={c.slug} c={c} supabaseUrl={supabaseUrl} onCambio={refrescar} />)}
+            {datos.cuentas.map((c, i) => (
+              <TarjetaCuenta key={c.slug} c={c} supabaseUrl={supabaseUrl} onCambio={refrescar} color={COLORES[i % COLORES.length]}
+                empresa={empresas[c.slug]} llaveCompras={compras?.cuentas.find((x) => x.slug === c.slug)?.llave_compras}
+                onGuardarCompras={(v) => guardarLlave("app_config_guardar_llave_compras", { p_cuenta: c.slug, p_key: v })} />
+            ))}
           </div>
         ) : (
           !agregando && <p className="text-sm text-muted">Todavía no hay cuentas conectadas.</p>
         )}
+      </section>
+
+      <div className="pt-4">
+        <h2 className="font-display text-xl font-semibold">Para todo el panel</h2>
+        <p className="text-xs text-muted mt-0.5">Esto sirve igual para todas las empresas.</p>
+      </div>
+      <section className="card p-4 sm:p-5">
+        <h2 className="font-display text-lg font-semibold flex items-center gap-2"><KeyRound size={18} /> Llave de Gemini (lee las fotos)</h2>
+        <div className="mt-3 text-sm">
+          {!compras ? <p className="text-muted">Revisando…</p> : (
+            <Llave titulo="Llave de Gemini · para todas las empresas" guardada={compras.gemini}
+              ayuda="Lee las fotos de facturas, listas y estantes. Se crea gratis en Google AI Studio (aistudio.google.com) → «Get API key»."
+              onGuardar={(v) => guardarLlave("app_config_guardar_gemini", { p_key: v })} />
+          )}
+        </div>
       </section>
 
       <ModulosPanel modo={fide} />
@@ -270,7 +312,10 @@ function estadoDe(c: Cuenta): { texto: string; color: string } {
   return { texto: `Conectada: se actualiza sola (última vez ${haceCuanto(c.ultimo_ok)})`, color: "var(--green)" };
 }
 
-function TarjetaCuenta({ c, supabaseUrl, onCambio }: { c: Cuenta; supabaseUrl: string; onCambio: () => void }) {
+function TarjetaCuenta({ c, supabaseUrl, onCambio, color, empresa, llaveCompras, onGuardarCompras }: {
+  c: Cuenta; supabaseUrl: string; onCambio: () => void; color: string; empresa?: Empresa; llaveCompras?: boolean;
+  onGuardarCompras: (v: string) => Promise<string | null>;
+}) {
   const [panel, setPanel] = useState<"nada" | "key" | "avisos" | "eliminar">("nada");
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -287,12 +332,21 @@ function TarjetaCuenta({ c, supabaseUrl, onCambio }: { c: Cuenta; supabaseUrl: s
   }
 
   return (
-    <div className="rounded-2xl border border-line p-4">
+    <div className="rounded-2xl border-2 p-4" style={{ borderColor: color }}>
+      <div className="-mx-4 -mt-4 mb-3 rounded-t-[14px] px-4 py-3 text-white" style={{ background: color }}>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="font-display text-xl font-bold">{bandera(c.slug)} {c.nombre}</span>
+          <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-sm font-semibold">
+            {empresa?.empresa_id ? `ID Effi ${empresa.empresa_id}` : "ID Effi: se lee en unos minutos"}
+          </span>
+        </div>
+        {empresa?.usuario_nombre && (
+          <div className="mt-1 text-xs text-white/90">Usuario de Effi: {empresa.usuario_nombre}{empresa.perfil ? ` · perfil ${empresa.perfil}` : ""}</div>
+        )}
+      </div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xl">{bandera(c.slug)}</span>
-            <span className="font-semibold">{c.nombre}</span>
             <span className="font-mono text-xs text-muted">{c.slug}</span>
             <span className="rounded-full bg-tint/5 px-2 py-0.5 text-[11px] text-muted">{c.tipo === "proveeduria" ? "Proveeduría" : "Tienda"}</span>
           </div>
@@ -317,6 +371,13 @@ function TarjetaCuenta({ c, supabaseUrl, onCambio }: { c: Cuenta; supabaseUrl: s
       {panel === "key" && <CambiarKey c={c} onListo={() => { setPanel("nada"); onCambio(); }} />}
       {panel === "avisos" && <Avisos c={c} supabaseUrl={supabaseUrl} onCambio={onCambio} />}
       {panel === "eliminar" && <EliminarCuenta c={c} onCancelar={() => setPanel("nada")} onListo={onCambio} />}
+      {llaveCompras !== undefined && (
+        <div className="mt-4 border-t border-line pt-4 text-sm">
+          <Llave titulo={`API key para crear órdenes de compra · ${c.nombre}`} guardada={llaveCompras}
+            ayuda="Opcional. La de un usuario de Effi de esta empresa con permiso de crear órdenes de compra. Si no la pones, se usa la API key de esta empresa."
+            onGuardar={onGuardarCompras} />
+        </div>
+      )}
     </div>
   );
 }

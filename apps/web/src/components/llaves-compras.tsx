@@ -12,7 +12,7 @@ type Estado = { gemini: boolean; cuentas: { slug: string; nombre: string; llave_
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
 const CAMPO = "min-w-0 flex-1 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 focus:ring-2 focus:ring-blue/20";
 
-function Llave({ titulo, guardada, ayuda, onGuardar }: { titulo: string; guardada: boolean; ayuda: string; onGuardar: (v: string) => Promise<string | null> }) {
+export function Llave({ titulo, guardada, ayuda, onGuardar }: { titulo: string; guardada: boolean; ayuda: string; onGuardar: (v: string) => Promise<string | null> }) {
   const [valor, setValor] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
