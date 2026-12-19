@@ -143,7 +143,8 @@ function juntar(leidas: Record<string, unknown>[]) {
       else renglones.set(clave, { ...r });
     }
   }
-  const notas = leidas.map((d) => d.notas).filter(Boolean).join(" · ");
+  // Notas de Gemini sin repetir (cada hoja suele traer la misma), máximo 3.
+  const notas = [...new Set(leidas.flatMap((d) => String(d.notas ?? "").split(/(?<=\.)\s+/)).map((x) => x.trim()).filter(Boolean))].slice(0, 3).join(" ");
   const prov = leidas.map((d) => d.proveedor as Record<string, unknown> | null).find((p) => p && (p.nombre || p.nit)) ?? null;
   return {
     tipo: primero<string>("tipo"), proveedor: prov, numero_documento: primero<string>("numero_documento"), fecha: primero<string>("fecha"),
