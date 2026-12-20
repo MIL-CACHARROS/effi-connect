@@ -8,7 +8,7 @@ const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin
 const mono = Space_Mono({ variable: "--font-space-mono", subsets: ["latin"], weight: ["400", "700"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Mil Cacharros Connect",
+  title: "Panel Mil Cacharros",
   description: "Mil Cacharros: innovación y servicio al alcance de su bolsillo.",
   // En iPhone: "Agregar a pantalla de inicio" abre el panel como app, sin la barra de Safari.
   appleWebApp: { capable: true, title: "Mil Cacharros", statusBarStyle: "default" },

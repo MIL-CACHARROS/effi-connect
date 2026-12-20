@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 // Para instalar el panel en el celular como app, con el perrito de Mil Cacharros como ícono.
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Mil Cacharros Connect",
+    name: "Panel Mil Cacharros",
     short_name: "Mil Cacharros",
     description: "Ventas, metas, inventario y compras de Mil Cacharros, en vivo desde Effi.",
     start_url: "/",

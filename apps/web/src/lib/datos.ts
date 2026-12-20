@@ -27,7 +27,7 @@ export type Utilidad = {
   utilidad_neta: number;
 };
 
-// El contrato SQL todavía recibe la plataforma: Mil Cacharros Connect solo trabaja con Effi.
+// El contrato SQL todavía recibe la plataforma: Panel Mil Cacharros solo trabaja con Effi.
 const args = (cuenta: string, desde: string, hasta: string) =>
   ({ p_cuenta: cuenta, p_desde: desde, p_hasta: hasta, p_plataforma: "effi" });
 

@@ -15,7 +15,7 @@ export default async function BloqueadoPage() {
       <div className="w-full max-w-sm">
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />
-          <span className="font-display text-lg font-semibold tracking-tight">Mil Cacharros Connect</span>
+          <span className="font-display text-lg font-semibold tracking-tight">Panel Mil Cacharros</span>
         </div>
         <div className="card border-t-4 border-t-red p-6 sm:p-7 space-y-3">
           <h1 className="font-display text-2xl font-semibold tracking-tight">Solo puedes entrar desde el internet de la tienda</h1>

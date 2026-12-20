@@ -30,10 +30,10 @@ export default async function LoginPage() {
         </div>
         <div className="flex items-center gap-2.5 justify-center mb-6">
           <Logo />
-          <span className="font-display text-lg font-semibold tracking-tight">Mil Cacharros Connect</span>
+          <span className="font-display text-lg font-semibold tracking-tight">Panel Mil Cacharros</span>
         </div>
         <div className="card border-t-4 border-t-blue p-6 sm:p-7">
-          <h1 className="font-display text-2xl font-semibold tracking-tight">{libre ? "Mil Cacharros Connect" : "Entrar"}</h1>
+          <h1 className="font-display text-2xl font-semibold tracking-tight">{libre ? "Panel Mil Cacharros" : "Entrar"}</h1>
           {!libre && <p className="text-sm text-muted mt-1">Innovación y servicio al alcance de su bolsillo</p>}
           {libre ? <EntradaLibre /> : <LoginForm />}
         </div>

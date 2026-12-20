@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { CaraMascota } from "./mascota";
 import { COLOR_SEMAFORO, type Semaforo } from "@/lib/paises";
 
-// Logo de Mil Cacharros Connect: la carita del perrito de la marca.
+// Logo de Panel Mil Cacharros: la carita del perrito de la marca.
 export function Logo({ className = "" }: { className?: string }) {
   return <CaraMascota tam={28} className={className} />;
 }

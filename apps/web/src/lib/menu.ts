@@ -1,5 +1,5 @@
 // Menú lateral: las pestañas principales del tablero (mismo orden, nombre y emoji)
-// más las vistas en vivo de Mil Cacharros Connect.
+// más las vistas en vivo de Panel Mil Cacharros.
 
 import type { ModuloId } from "./modulos";
 

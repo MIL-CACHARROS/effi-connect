@@ -1,4 +1,4 @@
-// Módulos de Mil Cacharros Connect que el dueño le puede dar a un empleado o a un proveedor (los socios ven todos los de sus
+// Módulos de Panel Mil Cacharros que el dueño le puede dar a un empleado o a un proveedor (los socios ven todos los de sus
 // tiendas y el dueño ve todo). Cada módulo abre una o varias pantallas del menú.
 
 export const MODULOS = [

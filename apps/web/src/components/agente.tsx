@@ -8,7 +8,7 @@ import { dinero, entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import { FlujoAgente } from "./flujo-agente";
 
-// Agente de órdenes de venta: Mil Cacharros Connect vigila cada orden de venta (remisión con su convenio, guía, centro de costos
+// Agente de órdenes de venta: Panel Mil Cacharros vigila cada orden de venta (remisión con su convenio, guía, centro de costos
 // Recuperado si el cliente empieza con *). En "Simular" arma, cada X minutos y antes de cada corte de despacho, la
 // remisión y la guía de cada orden pendiente y muestra qué crearía. "Automático" y "Ejecutar" quedan bloqueados
 // hasta activar la creación en Effi.
@@ -123,7 +123,7 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
   // El automático está montado para Guatemala y Ecuador; activarlo y pasarlo a manual piden confirmación en pantalla
   // (el navegador de la app bloquea las ventanas de confirmación). "Manual" = simular: arma lo que haría sin crear.
   const automaticoPosible = cuenta === "TIENDA_GT" || cuenta === "TIENDA_EC";
-  // En Ecuador la API de Effi falla al crear remisiones (error 1452 dentro de Effi): allá Mil Cacharros Connect hace solo las guías.
+  // En Ecuador la API de Effi falla al crear remisiones (error 1452 dentro de Effi): allá Panel Mil Cacharros hace solo las guías.
   const creaRemision = cuenta === "TIENDA_GT";
   async function cambiarModo(m: Modo) {
     if (m === modo || (m === "automatico" && !automaticoPosible)) return;
@@ -191,7 +191,7 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
 
   return (
     <div className="space-y-4">
-      {/* Modo: Automático (Mil Cacharros Connect crea sola remisión y guía, solo Guatemala) o Manual (crea cuando el dueño pulsa
+      {/* Modo: Automático (Panel Mil Cacharros crea solo remisión y guía, solo Guatemala) o Manual (crea cuando el dueño pulsa
           "Ejecutar ahora" o "Ejecutar" en una orden). */}
       {cfg && (
         <div className={`card p-4 flex flex-wrap items-center justify-between gap-3 ${modo === "automatico" ? "border border-green/40" : ""}`}
@@ -206,11 +206,11 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
               <div className="text-xs text-muted">
                 {modo === "automatico"
                   ? creaRemision
-                    ? "Mil Cacharros Connect crea sola en Effi la remisión y la guía de cada orden, según el horario."
-                    : "Mil Cacharros Connect crea sola en Effi la guía de cada remisión, según el horario (la remisión se hace en Effi)."
+                    ? "Panel Mil Cacharros crea solo en Effi la remisión y la guía de cada orden, según el horario."
+                    : "Panel Mil Cacharros crea solo en Effi la guía de cada remisión, según el horario (la remisión se hace en Effi)."
                   : creaEnEffi
-                    ? "Mil Cacharros Connect no crea nada sola en Effi: crea cuando pulsas “Ejecutar ahora” o “Ejecutar” en una orden."
-                    : "Mil Cacharros Connect solo revisa: la creación en Effi aún no está montada para este país."}
+                    ? "Panel Mil Cacharros no crea nada solo en Effi: crea cuando pulsas “Ejecutar ahora” o “Ejecutar” en una orden."
+                    : "Panel Mil Cacharros solo revisa: la creación en Effi aún no está montada para este país."}
                 {datos.config?.ultima_corrida && <> · última revisión {haceCuanto(datos.config.ultima_corrida)}</>}
               </div>
               {datos.config?.ultimo_error && <div className="text-xs text-red mt-0.5">{datos.config.ultimo_error}</div>}
@@ -435,7 +435,7 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
                       </div>
                     )}
                     {o.plan_estado === "creada" && (
-                      <div className="mt-1 text-[11px] text-green">✓ Creada por Mil Cacharros Connect</div>
+                      <div className="mt-1 text-[11px] text-green">✓ Creada por Panel Mil Cacharros</div>
                     )}
                   </td>
                   <td className="px-3 py-2 min-w-[15rem]">
@@ -526,7 +526,7 @@ function Simulacion({ o, cuenta, abierto, onAlternar }: { o: OrdenAuto; cuenta: 
     const res = (o.plan?.resultado ?? {}) as { remision?: { id_transaccion?: string; id?: number }; guia?: { guia?: string } };
     return (
       <div className="text-xs">
-        <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-green bg-tint/5">✓ Creada por Mil Cacharros Connect</span>
+        <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-green bg-tint/5">✓ Creada por Panel Mil Cacharros</span>
         <div className="text-muted mt-1">RV {res.remision?.id_transaccion ?? res.remision?.id ?? "—"} · guía {res.guia?.guia ?? "—"}</div>
       </div>
     );
