@@ -295,7 +295,7 @@ describe('migraciones de Supabase', () => {
       await db.exec(`
         insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('T_MOD', 'Tienda módulos', 'tienda', 'GT', 'GTQ', 3);
         update public.app_usuarios set rol = 'empleado', activo = true where user_id in ('${soloNovedades}', '${conResumen}');
-        update public.app_usuarios set rol = 'socio', sociedades = array['Principal'] where user_id = '${socio}';
+        update public.app_usuarios set rol = 'socio', sociedades = array['Mil Cacharros'] where user_id = '${socio}';
         insert into public.app_permisos (user_id, cuenta, modulos) values
           ('${soloNovedades}', 'T_MOD', array['novedades']),
           ('${conResumen}', 'T_MOD', array['resumen']);
