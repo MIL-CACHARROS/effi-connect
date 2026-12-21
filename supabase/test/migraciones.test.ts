@@ -1111,6 +1111,28 @@ describe('migraciones de Supabase', () => {
     await guardar(dueno, '');
     expect([(await estado(dueno)).clave, (await estado(dueno)).activo]).toEqual([false, false]);
   });
+  it('Telegram: personas y nota de voz; cambiar la frase descarta el audio guardado', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.exec(`insert into public.tg_grupos (chat_id, titulo, tipo, voz_archivo) values (77, 'Ana', 'persona', 'audio1')`);
+    const voz = (q: string, activa: boolean, t: string) => como(q, () => db.query(`select public.app_config_telegram_voz('77', $1, $2)`, [activa, t]));
+    const fila = async () => (await db.query<any>(`select voz, voz_texto, voz_archivo from public.tg_grupos where chat_id = 77`)).rows[0];
+    const frase = (await fila()).voz_texto;
+    await expect(voz(otro, true, 'x')).rejects.toThrow(/Solo el dueño/);
+    await expect(voz(dueno, true, ' ')).rejects.toThrow(/Escribe/);
+    await expect(voz(dueno, true, 'a'.repeat(201))).rejects.toThrow(/200/);
+    await voz(dueno, false, frase);
+    expect(await fila()).toEqual({ voz: false, voz_texto: frase, voz_archivo: 'audio1' });
+    await voz(dueno, true, ' Ana,  te envío el informe ');
+    expect(await fila()).toEqual({ voz: true, voz_texto: 'Ana, te envío el informe', voz_archivo: null });
+    const e = (await como(dueno, () => db.query<{ d: any }>(`select public.app_config_telegram() d`))).rows[0]!.d;
+    expect(e.grupos).toEqual([{ id: '77', titulo: 'Ana', tipo: 'persona', voz: true, voz_texto: 'Ana, te envío el informe' }]);
+    await expect(como(otro, () => db.query(`select public.app_config_telegram_quitar('77')`))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.app_config_telegram_quitar('77')`));
+    expect(await fila()).toBeUndefined();
+    const r = await db.query<{ a: boolean }>(`select has_function_privilege('authenticated', 'public.tg_gemini()', 'execute') a`);
+    expect(r.rows[0]!.a).toBe(false);
+  });
   it('informe por Telegram: metas, cambios por categoría e inventario', async () => {
     await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('TGD_CO', 'Datos de prueba', 'tienda', 'CO', 'COP', 22) on conflict (slug) do nothing`);
     const datos = async () => (await db.query<{ d: any }>(`select public.tg_datos('TGD_CO', '2026-12-20') d`)).rows[0]!.d;
