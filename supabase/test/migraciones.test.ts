@@ -1070,37 +1070,42 @@ describe('migraciones de Supabase', () => {
     const guardar = (q: string, k: string) => como(q, () => db.query(`select public.app_config_guardar_telegram_clave($1)`, [k]));
     const estado = async (q: string) => (await como(q, () => db.query<{ d: any }>(`select public.app_config_telegram() d`))).rows[0]!.d;
     const horario = (activo: boolean, hora: number) => como(dueno, () => db.query(`select public.app_config_telegram_horario($1, $2)`, [activo, hora]));
-    const destino = (g: string) => como(dueno, () => db.query(`select public.app_config_telegram_destino('TG_CO', $1)`, [g]));
+    const destino = (g: string, s = ['ventas']) => como(dueno, () => db.query(`select public.app_config_telegram_destino($1, 'TG_CO', $2)`, [g, s]));
     await expect(guardar(otro, CLAVE)).rejects.toThrow(/Solo el dueño/);
     await expect(guardar(dueno, 'hola')).rejects.toThrow(/clave del bot/);
     expect(await estado(otro)).toBeNull();
     await expect(horario(true, 7)).rejects.toThrow(/clave del bot/);
     await guardar(dueno, CLAVE);
-    await db.exec(`insert into public.tg_grupos (chat_id, titulo) values (-5, 'Informe')`);
+    await db.exec(`insert into public.tg_grupos (chat_id, titulo) values (-5, 'Informe'), (-6, 'Bodega')`);
     await expect(horario(true, 7)).rejects.toThrow(/grupo/);
     await expect(destino('-99')).rejects.toThrow(/Buscar grupos/);
-    await destino('-5');
+    await expect(destino('-5', ['claves'])).rejects.toThrow(/check/);
+    await destino('-5', ['ventas', 'cartera']);
+    await destino('-6', ['inventario']);
     await horario(true, 8);
     const e = await estado(dueno);
     expect(JSON.stringify(e)).not.toContain(CLAVE);
-    expect([e.clave, e.activo, e.hora, e.cuentas.find((c: any) => c.slug === 'TG_CO').grupo]).toEqual([true, true, 8, '-5']);
+    expect([e.clave, e.activo, e.hora]).toEqual([true, true, 8]);
+    const recibe = async () => (await estado(dueno)).destinos.map((d: any) => [d.grupo, d.secciones]).sort();
+    expect(await recibe()).toEqual([['-5', ['ventas', 'cartera']], ['-6', ['inventario']]]);
     // Telegram cambia el número del grupo: el destino lo sigue.
     await db.exec(`update public.tg_grupos set chat_id = -1005 where chat_id = -5`);
-    expect((await estado(dueno)).cuentas.find((c: any) => c.slug === 'TG_CO').grupo).toBe('-1005');
+    await destino('-6', []);
+    expect(await recibe()).toEqual([['-1005', ['ventas', 'cartera']]]);
     // Un envío por día: no se aparta dos veces, se reintenta si falló y nunca si ya salió.
-    const reclamar = async () => (await db.query<{ r: boolean }>(`select public.tg_reclamar('TG_CO', '2026-12-21') r`)).rows[0]!.r;
-    expect([await reclamar(), await reclamar()]).toEqual([true, false]);
+    const reclamar = async (chat = -1005) => (await db.query<{ r: boolean }>(`select public.tg_reclamar($1, 'TG_CO', '2026-12-21') r`, [chat])).rows[0]!.r;
+    expect([await reclamar(), await reclamar(), await reclamar(-6)]).toEqual([true, false, true]); // cada grupo por aparte
     await db.exec(`update public.tg_envios set intento_en = now() - interval '1 hour'`);
     expect(await reclamar()).toBe(true);
     await db.exec(`update public.tg_envios set ok = true, intento_en = now() - interval '1 hour'`);
     expect(await reclamar()).toBe(false);
-    for (const f of ['tg_clave()', 'tg_reclamar(text, date)', 'tg_datos(text, date)', 'tg_enviar_programado()']) {
+    for (const f of ['tg_clave()', 'tg_reclamar(bigint, text, date)', 'tg_datos(text, date)', 'tg_enviar_programado()']) {
       const r = await db.query<{ a: boolean; b: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a, has_function_privilege('anon', 'public.${f}', 'execute') b`);
       expect(r.rows[0]).toEqual({ a: false, b: false });
     }
     // Clave nueva del mismo bot conserva los grupos; otro bot los borra; quitarla apaga el envío.
     await guardar(dueno, CLAVE.replace(/a$/, 'z'));
-    expect((await estado(dueno)).grupos).toHaveLength(1);
+    expect((await estado(dueno)).grupos).toHaveLength(2);
     await guardar(dueno, OTRO_BOT);
     expect((await estado(dueno)).grupos).toHaveLength(0);
     await guardar(dueno, '');

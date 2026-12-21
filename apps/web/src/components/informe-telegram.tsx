@@ -5,10 +5,19 @@ import { Search, Send } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
 
-// 📨 Informe diario por Telegram (solo el dueño): clave del bot → grupo de cada empresa → hora. La clave nunca se vuelve a mostrar.
+// 📨 Informe diario por Telegram (solo el dueño): clave del bot → qué recibe cada grupo → hora. La clave nunca se vuelve a mostrar.
 
-type Cuenta = { slug: string; nombre: string; grupo: string | null; ultimo: { fecha: string; ok: boolean; mensaje: string | null } | null };
-type Estado = { clave: boolean; bot: string | null; activo: boolean; hora: number; grupos: { id: string; titulo: string }[]; cuentas: Cuenta[] };
+type Destino = { grupo: string; cuenta: string; secciones: string[]; ultimo: { fecha: string; ok: boolean; mensaje: string | null } | null };
+type Estado = {
+  clave: boolean; bot: string | null; activo: boolean; hora: number;
+  grupos: { id: string; titulo: string }[]; cuentas: { slug: string; nombre: string }[]; destinos: Destino[];
+};
+const SECCIONES = [
+  { id: "ventas", nombre: "Ventas" }, { id: "metas", nombre: "Metas" }, { id: "cambios", nombre: "Qué subió y bajó" },
+  { id: "inventario", nombre: "Inventario" }, { id: "cartera", nombre: "Deudas y avisos" },
+];
+// Lo que se marca al activar una empresa en un grupo: las deudas quedan por fuera hasta que el dueño las marque.
+const INICIALES = ["ventas", "metas", "cambios", "inventario"];
 const CAMPO = "min-w-0 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 disabled:opacity-50";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
 const HORAS = [5, 6, 7, 8, 9, 10, 18, 19, 20, 21];
@@ -45,7 +54,7 @@ export function InformeTelegram() {
     setOcupado(null);
     if (!r.ok) setAviso({ ok: false, texto: r.mensaje ?? "No se pudo buscar." });
     else if (!r.nuevos) setAviso({ ok: false, texto: "No vi grupos nuevos. En Telegram, saca el bot del grupo, agrégalo otra vez y vuelve a pulsar «Buscar grupos»." });
-    else setAviso({ ok: true, texto: "Listo. Ahora elige el grupo de cada empresa." });
+    else setAviso({ ok: true, texto: "Listo. Ahora marca qué recibe cada grupo." });
   }
   async function guardarClave(v: string) {
     const { error } = await createClient().rpc("app_config_guardar_telegram_clave", { p_key: v });
@@ -60,18 +69,20 @@ export function InformeTelegram() {
     setOcupado(null);
     setAviso(error ? { ok: false, texto: error.message } : { ok: true, texto: listo });
   }
-  async function probar(c: Cuenta) {
-    setOcupado(c.slug); setAviso(null);
-    const r = await llamar({ accion: "probar", cuenta: c.slug });
+  async function probar(d: Destino, titulo: string) {
+    setOcupado(`${d.grupo}${d.cuenta}`); setAviso(null);
+    const r = await llamar({ accion: "probar", cuenta: d.cuenta, grupo: d.grupo });
+    await cargar(); // el grupo pudo cambiar de número en Telegram
     setOcupado(null);
-    setAviso(r.ok ? { ok: true, texto: `Enviado. Mira el grupo de ${c.nombre} en Telegram.` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
+    setAviso(r.ok ? { ok: true, texto: `Enviado. Mira el grupo «${titulo}» en Telegram.` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
   }
+  const marcar = (grupo: string, cuenta: string, secciones: string[]) =>
+    guardar("app_config_telegram_destino", { p_grupo: grupo, p_cuenta: cuenta, p_secciones: secciones }, "Guardado.");
 
-  const hayGrupo = estado?.cuentas.some((c) => c.grupo) ?? false;
   return (
     <section id="telegram" className="card p-4 sm:p-5 scroll-mt-24">
       <h2 className="font-display text-lg font-semibold flex items-center gap-2"><Send size={18} /> Informe diario por Telegram</h2>
-      <p className="text-xs text-muted mt-0.5">Cada día llega solo al grupo: ventas, metas, cambios y qué mejorar. Un mensaje por empresa.</p>
+      <p className="text-xs text-muted mt-0.5">Cada día llega solo a tus grupos: ventas, metas, cambios y qué mejorar. Un mensaje por empresa.</p>
       {!estado ? !aviso && <p className="mt-3 text-sm text-muted">Revisando…</p> : (
         <div className="mt-4 space-y-5 text-sm">
           <Llave titulo="1. Clave del bot" guardada={estado.clave}
@@ -80,25 +91,43 @@ export function InformeTelegram() {
 
           {estado.clave && (
             <div className="space-y-2">
-              <p className="font-medium">2. Grupo de cada empresa</p>
-              <p className="text-xs text-muted">Todos los del grupo ven las cifras de esa empresa. Puedes usar el mismo grupo para las dos.</p>
+              <p className="font-medium">2. Qué recibe cada grupo</p>
+              <p className="text-xs text-muted">El mismo bot sirve para todos los grupos: agrégalo a cada uno y pulsa «Buscar grupos». Todos los del grupo ven lo que marques.</p>
               <button type="button" disabled={ocupado !== null} onClick={buscar} className={BOTON}><Search size={14} /> {ocupado === "buscar" ? "Buscando…" : "Buscar grupos"}</button>
-              {estado.cuentas.map((c) => (
-                <div key={c.slug} className="rounded-xl border border-line p-3 space-y-2">
-                  <label className="block font-medium" htmlFor={`tg-${c.slug}`}>{c.nombre}</label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select id={`tg-${c.slug}`} value={c.grupo ?? ""} disabled={ocupado !== null || !estado.grupos.length} className={`${CAMPO} flex-1`}
-                      onChange={(e) => guardar("app_config_telegram_destino", { p_cuenta: c.slug, p_grupo: e.target.value }, "Guardado.")}>
-                      <option value="">No enviar</option>
-                      {estado.grupos.map((g) => <option key={g.id} value={g.id}>{g.titulo}</option>)}
-                    </select>
-                    {c.grupo && <button type="button" disabled={ocupado !== null} onClick={() => probar(c)} className={BOTON}><Send size={14} /> {ocupado === c.slug ? "Enviando…" : "Enviar prueba"}</button>}
-                  </div>
-                  {c.ultimo && (
-                    <p className={`text-xs ${c.ultimo.ok ? "text-green" : "text-red"}`}>
-                      {c.ultimo.ok ? `Último informe enviado: ${c.ultimo.fecha}` : `El informe del ${c.ultimo.fecha} no ha salido: ${c.ultimo.mensaje ?? "sin detalle"}`}
-                    </p>
-                  )}
+              {estado.grupos.map((g) => (
+                <div key={g.id} className="rounded-xl border border-line p-3 space-y-3">
+                  <p className="font-semibold">{g.titulo}</p>
+                  {estado.cuentas.map((c) => {
+                    const d = estado.destinos.find((x) => x.grupo === g.id && x.cuenta === c.slug);
+                    return (
+                      <div key={c.slug} className="space-y-2">
+                        <label className="flex items-center gap-2 font-medium">
+                          <input type="checkbox" className="size-4" checked={!!d} disabled={ocupado !== null} onChange={() => marcar(g.id, c.slug, d ? [] : INICIALES)} /> {c.nombre}
+                        </label>
+                        {d && (
+                          <div className="space-y-2 pl-6">
+                            <div className="flex flex-wrap gap-x-4 gap-y-2">
+                              {SECCIONES.map((s) => {
+                                const va = d.secciones.includes(s.id);
+                                return (
+                                  <label key={s.id} className="flex items-center gap-1.5 text-xs">
+                                    <input type="checkbox" checked={va} disabled={ocupado !== null || (va && d.secciones.length === 1)}
+                                      onChange={() => marcar(g.id, c.slug, va ? d.secciones.filter((x) => x !== s.id) : [...d.secciones, s.id])} /> {s.nombre}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <button type="button" disabled={ocupado !== null} onClick={() => probar(d, g.titulo)} className={BOTON}><Send size={14} /> {ocupado === `${d.grupo}${d.cuenta}` ? "Enviando…" : "Enviar prueba"}</button>
+                            {d.ultimo && (
+                              <p className={`text-xs ${d.ultimo.ok ? "text-green" : "text-red"}`}>
+                                {d.ultimo.ok ? `Último informe enviado: ${d.ultimo.fecha}` : `El informe del ${d.ultimo.fecha} no ha salido: ${d.ultimo.mensaje ?? "sin detalle"}`}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -112,7 +141,7 @@ export function InformeTelegram() {
                   onChange={(e) => guardar("app_config_telegram_horario", { p_activo: estado.activo, p_hora: Number(e.target.value) }, "Hora guardada.")}>
                   {HORAS.map((h) => <option key={h} value={h}>{nombreHora(h)}</option>)}
                 </select>
-                <button type="button" disabled={ocupado !== null || (!estado.activo && !hayGrupo)}
+                <button type="button" disabled={ocupado !== null || (!estado.activo && !estado.destinos.length)}
                   onClick={() => guardar("app_config_telegram_horario", { p_activo: !estado.activo, p_hora: estado.hora }, estado.activo ? "Apagado." : "Encendido.")}
                   className={estado.activo ? BOTON : "btn-primary rounded-full px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"}>
                   {estado.activo ? "Apagar" : "Encender envío diario"}

@@ -1,7 +1,7 @@
--- 📨 Informe diario por Telegram: un mensaje por empresa (ventas, metas, cambios y oportunidades) al grupo que elija el dueño.
+-- 📨 Informe diario por Telegram: un mensaje por empresa a cada grupo que elija el dueño.
 -- Lo arma y lo envía la función informe-telegram con un bot de Telegram (gratis). Todo se configura en Configuración.
 --   · telegram_bot_token (Vault) → clave del bot que da @BotFather. Solo se escribe; nunca se devuelve.
---   · Cada empresa va a UN grupo; dos empresas pueden ir al mismo grupo o a grupos distintos.
+--   · Un solo bot sirve para todos los grupos. Cada grupo recibe las empresas y las partes del informe que se le marquen.
 
 create table public.tg_ajustes (
   id boolean primary key default true check (id),
@@ -20,18 +20,21 @@ create table public.tg_grupos (
 );
 
 create table public.tg_destinos (
-  cuenta text primary key references public.effi_accounts (slug) on delete cascade,
-  chat_id bigint not null references public.tg_grupos (chat_id) on update cascade on delete cascade
+  chat_id bigint not null references public.tg_grupos (chat_id) on update cascade on delete cascade,
+  cuenta text not null references public.effi_accounts (slug) on delete cascade,
+  secciones text[] not null check (cardinality(secciones) > 0 and secciones <@ array['ventas', 'metas', 'cambios', 'inventario', 'cartera']),
+  primary key (chat_id, cuenta)
 );
 
--- Un envío por empresa y día: evita repetir el informe y deja ver si algo falló.
+-- Un envío por grupo, empresa y día: evita repetir el informe y deja ver si algo falló.
 create table public.tg_envios (
+  chat_id bigint not null references public.tg_grupos (chat_id) on update cascade on delete cascade,
   cuenta text not null references public.effi_accounts (slug) on delete cascade,
   fecha date not null,
   ok boolean not null default false,
   mensaje text,
   intento_en timestamptz not null default now(),
-  primary key (cuenta, fecha)
+  primary key (chat_id, cuenta, fecha)
 );
 
 -- Sin políticas: con RLS nadie las lee directo; solo las funciones de abajo (dueño) y el servidor.
@@ -48,10 +51,12 @@ language sql stable security definer set search_path = '' as $$
       'clave', exists (select 1 from vault.secrets where name = 'telegram_bot_token'),
       'bot', a.bot, 'activo', a.activo, 'hora', a.hora,
       'grupos', coalesce((select jsonb_agg(jsonb_build_object('id', g.chat_id::text, 'titulo', g.titulo) order by g.titulo) from public.tg_grupos g), '[]'::jsonb),
-      'cuentas', coalesce((select jsonb_agg(jsonb_build_object('slug', c.slug, 'nombre', c.nombre, 'grupo', d.chat_id::text,
-          'ultimo', (select jsonb_build_object('fecha', e.fecha, 'ok', e.ok, 'mensaje', e.mensaje) from public.tg_envios e where e.cuenta = c.slug order by e.fecha desc limit 1)) order by c.slug)
-        from public.effi_accounts c left join public.tg_destinos d on d.cuenta = c.slug
-        where c.tipo = 'tienda' and c.activa and c.slug not like 'DEMO\_%'), '[]'::jsonb))
+      'cuentas', coalesce((select jsonb_agg(jsonb_build_object('slug', c.slug, 'nombre', c.nombre) order by c.slug)
+        from public.effi_accounts c where c.tipo = 'tienda' and c.activa and c.slug not like 'DEMO\_%'), '[]'::jsonb),
+      'destinos', coalesce((select jsonb_agg(jsonb_build_object('grupo', d.chat_id::text, 'cuenta', d.cuenta, 'secciones', d.secciones,
+          'ultimo', (select jsonb_build_object('fecha', e.fecha, 'ok', e.ok, 'mensaje', e.mensaje) from public.tg_envios e
+                     where e.chat_id = d.chat_id and e.cuenta = d.cuenta order by e.fecha desc limit 1)))
+        from public.tg_destinos d), '[]'::jsonb))
     from public.tg_ajustes a) end;
 $$;
 
@@ -79,19 +84,19 @@ begin
   else perform vault.update_secret(v_id, v_key); end if;
 end $$;
 
--- p_grupo vacío = esa empresa no se envía.
-create function public.app_config_telegram_destino(p_cuenta text, p_grupo text) returns void
+-- Qué partes del informe de una empresa recibe un grupo. Sin partes = no se le envía.
+create function public.app_config_telegram_destino(p_grupo text, p_cuenta text, p_secciones text[]) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   if not public.app_es_owner() then raise exception 'Solo el dueño elige los grupos'; end if;
-  if coalesce(p_grupo, '') = '' then
-    delete from public.tg_destinos where cuenta = p_cuenta;
+  if coalesce(cardinality(p_secciones), 0) = 0 then
+    delete from public.tg_destinos where chat_id = p_grupo::bigint and cuenta = p_cuenta;
     return;
   end if;
   if not exists (select 1 from public.effi_accounts where slug = p_cuenta) then raise exception 'Cuenta desconocida'; end if;
   if not exists (select 1 from public.tg_grupos where chat_id = p_grupo::bigint) then raise exception 'Ese grupo ya no está: pulsa «Buscar grupos»'; end if;
-  insert into public.tg_destinos (cuenta, chat_id) values (p_cuenta, p_grupo::bigint)
-  on conflict (cuenta) do update set chat_id = excluded.chat_id;
+  insert into public.tg_destinos (chat_id, cuenta, secciones) values (p_grupo::bigint, p_cuenta, p_secciones)
+  on conflict (chat_id, cuenta) do update set secciones = excluded.secciones;
 end $$;
 
 create function public.app_config_telegram_horario(p_activo boolean, p_hora int) returns void
@@ -100,17 +105,17 @@ begin
   if not public.app_es_owner() then raise exception 'Solo el dueño cambia el horario'; end if;
   if p_hora is null or p_hora not between 0 and 23 then raise exception 'Hora no válida'; end if;
   if p_activo and not exists (select 1 from vault.secrets where name = 'telegram_bot_token') then raise exception 'Primero guarda la clave del bot'; end if;
-  if p_activo and not exists (select 1 from public.tg_destinos) then raise exception 'Primero elige el grupo de al menos una empresa'; end if;
+  if p_activo and not exists (select 1 from public.tg_destinos) then raise exception 'Primero marca qué recibe al menos un grupo'; end if;
   update public.tg_ajustes set activo = coalesce(p_activo, false), hora = p_hora, actualizado_en = now() where id;
 end $$;
 
 revoke all on function public.app_config_telegram() from public, anon;
 revoke all on function public.app_config_guardar_telegram_clave(text) from public, anon;
-revoke all on function public.app_config_telegram_destino(text, text) from public, anon;
+revoke all on function public.app_config_telegram_destino(text, text, text[]) from public, anon;
 revoke all on function public.app_config_telegram_horario(boolean, int) from public, anon;
 grant execute on function public.app_config_telegram() to authenticated;
 grant execute on function public.app_config_guardar_telegram_clave(text) to authenticated;
-grant execute on function public.app_config_telegram_destino(text, text) to authenticated;
+grant execute on function public.app_config_telegram_destino(text, text, text[]) to authenticated;
 grant execute on function public.app_config_telegram_horario(boolean, int) to authenticated;
 
 -- ───────── Servidor (función informe-telegram) ─────────
@@ -120,11 +125,11 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- Aparta el envío de hoy: true solo si todavía no salió bien.
-create function public.tg_reclamar(p_cuenta text, p_fecha date) returns boolean
+create function public.tg_reclamar(p_chat bigint, p_cuenta text, p_fecha date) returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
-  insert into public.tg_envios (cuenta, fecha, mensaje) values (p_cuenta, p_fecha, 'Enviando…')
-  on conflict (cuenta, fecha) do update set intento_en = now(), mensaje = 'Enviando…'
+  insert into public.tg_envios (chat_id, cuenta, fecha, mensaje) values (p_chat, p_cuenta, p_fecha, 'Enviando…')
+  on conflict (chat_id, cuenta, fecha) do update set intento_en = now(), mensaje = 'Enviando…'
     where not public.tg_envios.ok and public.tg_envios.intento_en < now() - interval '10 minutes';
   return found;
 end $$;
@@ -179,10 +184,10 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 revoke all on function public.tg_clave() from public, anon, authenticated;
-revoke all on function public.tg_reclamar(text, date) from public, anon, authenticated;
+revoke all on function public.tg_reclamar(bigint, text, date) from public, anon, authenticated;
 revoke all on function public.tg_datos(text, date) from public, anon, authenticated;
 grant execute on function public.tg_clave() to service_role;
-grant execute on function public.tg_reclamar(text, date) to service_role;
+grant execute on function public.tg_reclamar(bigint, text, date) to service_role;
 grant execute on function public.tg_datos(text, date) to service_role;
 
 -- Cada hora, al minuto 5: la función revisa qué empresas están en su hora de envío (y reintenta si algo falló).

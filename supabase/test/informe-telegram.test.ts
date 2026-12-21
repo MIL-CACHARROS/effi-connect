@@ -54,6 +54,15 @@ describe('informe de Telegram', () => {
     expect(t).not.toMatch(/pasado|Subió|Para mejorar/);
     expect(t).toContain('Todavía no hay metas');
   });
+  it('cada grupo recibe solo lo que tiene marcado', () => {
+    const inv = armarMensaje({ ...base(), secciones: ['inventario'] });
+    expect(inv).toContain('agotados');
+    expect(inv).not.toMatch(/Ventas del día|Metas|Subió|Te deben|proveedores|Cajas/);
+    const ventas = armarMensaje({ ...base(), secciones: ['ventas'] });
+    expect(ventas).toContain('Ventas del día');
+    expect(ventas).not.toMatch(/Metas|Subió|Para mejorar/);
+    expect(armarMensaje({ ...base(), parcial: true, secciones: ['cambios'] })).toContain('no hay novedades');
+  });
   it('nunca pasa el máximo de Telegram ni deja etiquetas abiertas', () => {
     const e = base();
     e.empresa = '&'.repeat(700);

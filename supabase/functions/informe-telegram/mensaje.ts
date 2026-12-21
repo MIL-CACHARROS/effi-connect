@@ -9,7 +9,9 @@ export type Datos = {
   por_agotarse: { n: number; top: { nombre: string; stock: number; dias: number }[] };
   quietos: { n: number; valor: number } | null;
 };
+export type Seccion = 'ventas' | 'metas' | 'cambios' | 'inventario' | 'cartera';
 export type Entrada = {
+  secciones?: Seccion[];        // lo que recibe el grupo; sin esto, todo
   empresa: string; dia: string; moneda: string;
   parcial: boolean;             // true = el día aún no termina (informe de la noche)
   ventasDia: Ventas; semanaPasada: Ventas | null; mes: Ventas; mesPasado: Ventas | null;
@@ -52,7 +54,7 @@ export function armarMensaje(e: Entrada): string {
   const plata = (x: number) =>
     new Intl.NumberFormat('es-CO', { style: 'currency', currency: e.moneda, maximumFractionDigits: 0 }).format(x).replace(/\u00a0/g, ' ');
   const f = fecha(e.dia), nDia = f.getUTCDate(), semana = DIAS[f.getUTCDay()]!, mes = MESES[f.getUTCMonth()]!;
-  const partes: string[] = [];
+  const partes: string[] = [], va = (s: Seccion) => !e.secciones || e.secciones.includes(s);
   const v = e.ventasDia.kpis.ventas ?? 0;
 
   partes.push(`${e.prueba ? '🧪 <i>Mensaje de prueba</i>\n' : ''}📊 <b>${esc(e.empresa)}</b>\n${semana[0]!.toUpperCase()}${semana.slice(1)} ${nDia} de ${mes}${e.parcial ? ' (hasta ahora)' : ''}`);
@@ -63,11 +65,11 @@ export function armarMensaje(e: Entrada): string {
   const antes = e.semanaPasada?.kpis.ventas ?? 0, c = cambio(v, antes);
   if (c) l.push(`${c} el ${semana} pasado (${plata(antes)}${e.parcial ? ', día completo' : ''})`);
   if (e.ventasDia.sucursales.length > 1) for (const s of e.ventasDia.sucursales.slice(0, 6)) l.push(`• ${corto(s.nombre)}: ${plata(s.valor)}`);
-  partes.push(l.join('\n'));
+  if (va('ventas')) partes.push(l.join('\n'));
 
   // Mes
   const vm = e.mes.kpis.ventas ?? 0, am = e.mesPasado?.kpis.ventas ?? 0, cm = cambio(vm, am);
-  partes.push([`📅 <b>${mes[0]!.toUpperCase()}${mes.slice(1)}, del 1 al ${nDia}: ${plata(vm)}</b>`, ...(cm ? [`${cm} los mismos días del mes pasado (${plata(am)})`] : [])].join('\n'));
+  if (va('ventas')) partes.push([`📅 <b>${mes[0]!.toUpperCase()}${mes.slice(1)}, del 1 al ${nDia}: ${plata(vm)}</b>`, ...(cm ? [`${cm} los mismos días del mes pasado (${plata(am)})`] : [])].join('\n'));
 
   // Metas
   const faltanDias = diasDelMes(e.dia) - nDia;
@@ -81,10 +83,10 @@ export function armarMensaje(e: Entrada): string {
     if (faltanDias === 0) return `${cab}. Faltaron ${plata(falta)}`;
     return `${cab}\n   Faltan ${plata(falta)}: ${plata(falta / faltanDias)} por día`;
   });
-  partes.push(`🎯 <b>Metas del mes</b>\n${metas.length ? metas.join('\n') : 'Todavía no hay metas. Se ponen en el Asistente del panel.'}`);
+  if (va('metas')) partes.push(`🎯 <b>Metas del mes</b>\n${metas.length ? metas.join('\n') : 'Todavía no hay metas. Se ponen en el Asistente del panel.'}`);
 
   // Cambios por categoría (los que más plata mueven). Con el día a medias la comparación engaña, así que no va.
-  if (e.datos.categorias && !e.parcial) {
+  if (va('cambios') && e.datos.categorias && !e.parcial) {
     const difs = e.datos.categorias.map((x) => ({ ...x, dif: x.ahora - x.antes }));
     const linea = (x: { nombre: string; dif: number }) => `${corto(x.nombre, 30)} (${x.dif > 0 ? '+' : '−'}${plata(Math.abs(x.dif))})`;
     const sube = difs.filter((x) => x.dif > 0).sort((a, b) => b.dif - a.dif).slice(0, 3);
@@ -94,15 +96,17 @@ export function armarMensaje(e: Entrada): string {
   }
 
   // Oportunidades
-  const o: string[] = [], d = e.datos;
-  if (d.agotados.n) o.push(`🛒 <b>${num(d.agotados.n)} agotados que sí se venden.</b> Pide primero: ${d.agotados.top.map((x) => corto(x.nombre, 40)).join('; ')}`);
-  if (d.por_agotarse.n) o.push(`⏳ <b>${num(d.por_agotarse.n)} se acaban en 7 días o menos.</b> Por ejemplo: ${d.por_agotarse.top.map((x) => `${corto(x.nombre, 40)} (quedan ${num(x.stock)})`).join('; ')}`);
-  if (d.quietos?.n) o.push(`🐢 <b>${num(d.quietos.n)} productos sin ventas en 90 días</b>${d.quietos.valor > 0 ? `, con ${plata(d.quietos.valor)} quietos` : ''}. Sirven para una promoción`);
-  if (e.cartera?.cxc_vencida) o.push(`📥 <b>Te deben ${plata(e.cartera.cxc_vencida)} ya vencidos.</b> Hay que cobrar`);
-  if (e.cartera?.paga_semana) o.push(`📤 <b>Esta semana vencen ${plata(e.cartera.paga_semana)}</b> a proveedores`);
-  if (e.cartera?.cxp_vencida) o.push(`🧾 Pagos vencidos a proveedores: ${plata(e.cartera.cxp_vencida)}`);
-  for (const a of e.alertas.slice(0, 4)) o.push(`⚠️ ${corto(a.titulo, 60)}: ${num(a.cantidad)}`);
+  const o: string[] = [], d = e.datos, inv = va('inventario'), car = va('cartera');
+  if (inv && d.agotados.n) o.push(`🛒 <b>${num(d.agotados.n)} agotados que sí se venden.</b> Pide primero: ${d.agotados.top.map((x) => corto(x.nombre, 40)).join('; ')}`);
+  if (inv && d.por_agotarse.n) o.push(`⏳ <b>${num(d.por_agotarse.n)} se acaban en 7 días o menos.</b> Por ejemplo: ${d.por_agotarse.top.map((x) => `${corto(x.nombre, 40)} (quedan ${num(x.stock)})`).join('; ')}`);
+  if (inv && d.quietos?.n) o.push(`🐢 <b>${num(d.quietos.n)} productos sin ventas en 90 días</b>${d.quietos.valor > 0 ? `, con ${plata(d.quietos.valor)} quietos` : ''}. Sirven para una promoción`);
+  if (car && e.cartera?.cxc_vencida) o.push(`📥 <b>Te deben ${plata(e.cartera.cxc_vencida)} ya vencidos.</b> Hay que cobrar`);
+  if (car && e.cartera?.paga_semana) o.push(`📤 <b>Esta semana vencen ${plata(e.cartera.paga_semana)}</b> a proveedores`);
+  if (car && e.cartera?.cxp_vencida) o.push(`🧾 Pagos vencidos a proveedores: ${plata(e.cartera.cxp_vencida)}`);
+  if (car) for (const a of e.alertas.slice(0, 4)) o.push(`⚠️ ${corto(a.titulo, 60)}: ${num(a.cantidad)}`);
   if (o.length) partes.push(`💡 <b>Para mejorar</b>\n${o.join('\n')}`);
+
+  if (partes.length === 1) partes.push('Hoy no hay novedades en lo que recibe este grupo.');
 
   // Si no cabe, se quitan secciones enteras desde el final (cortar a la mitad rompería las etiquetas).
   while (partes.length > 1 && partes.join('\n\n').length > LIMITE) partes.pop();
