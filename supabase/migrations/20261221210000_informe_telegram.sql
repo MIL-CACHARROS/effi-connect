@@ -22,7 +22,7 @@ create table public.tg_grupos (
 create table public.tg_destinos (
   chat_id bigint not null references public.tg_grupos (chat_id) on update cascade on delete cascade,
   cuenta text not null references public.effi_accounts (slug) on delete cascade,
-  secciones text[] not null check (cardinality(secciones) > 0 and secciones <@ array['ventas', 'metas', 'cambios', 'inventario', 'cartera']),
+  secciones text[] not null check (cardinality(secciones) > 0 and secciones <@ array['ventas', 'metas', 'cambios', 'agotados', 'quietos', 'enlinea', 'cartera']),
   primary key (chat_id, cuenta)
 );
 

@@ -55,13 +55,22 @@ describe('informe de Telegram', () => {
     expect(t).toContain('Todavía no hay metas');
   });
   it('cada grupo recibe solo lo que tiene marcado', () => {
-    const inv = armarMensaje({ ...base(), secciones: ['inventario'] });
+    const inv = armarMensaje({ ...base(), secciones: ['agotados'] });
     expect(inv).toContain('agotados');
-    expect(inv).not.toMatch(/Ventas del día|Metas|Subió|Te deben|proveedores|Cajas/);
+    expect(inv).not.toMatch(/Ventas del día|sin ventas en 90|Metas|Subió|Te deben|proveedores|Cajas/);
     const ventas = armarMensaje({ ...base(), secciones: ['ventas'] });
     expect(ventas).toContain('Ventas del día');
     expect(ventas).not.toMatch(/Metas|Subió|Para mejorar/);
     expect(armarMensaje({ ...base(), parcial: true, secciones: ['cambios'] })).toContain('no hay novedades');
+  });
+  it('la tienda en línea sale de su sucursal; sin esa sucursal no se inventa', () => {
+    const e: Entrada = { ...base(), secciones: ['enlinea'] };
+    expect(armarMensaje(e)).toContain('no hay novedades');
+    e.mes.sucursales.push({ id: 5, nombre: 'PAGINA INTERNET', valor: 2_000_000 });
+    e.mesPasado!.sucursales.push({ id: 5, nombre: 'PAGINA INTERNET', valor: 1_000_000 });
+    const t = armarMensaje(e);
+    expect(t).toContain('Tienda en línea: $ 0');
+    expect(t).toContain('🔼 100% más que los mismos días del mes pasado');
   });
   it('nunca pasa el máximo de Telegram ni deja etiquetas abiertas', () => {
     const e = base();

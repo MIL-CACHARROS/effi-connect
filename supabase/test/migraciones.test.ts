@@ -1081,13 +1081,13 @@ describe('migraciones de Supabase', () => {
     await expect(destino('-99')).rejects.toThrow(/Buscar grupos/);
     await expect(destino('-5', ['claves'])).rejects.toThrow(/check/);
     await destino('-5', ['ventas', 'cartera']);
-    await destino('-6', ['inventario']);
+    await destino('-6', ['agotados', 'enlinea']);
     await horario(true, 8);
     const e = await estado(dueno);
     expect(JSON.stringify(e)).not.toContain(CLAVE);
     expect([e.clave, e.activo, e.hora]).toEqual([true, true, 8]);
     const recibe = async () => (await estado(dueno)).destinos.map((d: any) => [d.grupo, d.secciones]).sort();
-    expect(await recibe()).toEqual([['-5', ['ventas', 'cartera']], ['-6', ['inventario']]]);
+    expect(await recibe()).toEqual([['-5', ['ventas', 'cartera']], ['-6', ['agotados', 'enlinea']]]);
     // Telegram cambia el número del grupo: el destino lo sigue.
     await db.exec(`update public.tg_grupos set chat_id = -1005 where chat_id = -5`);
     await destino('-6', []);
