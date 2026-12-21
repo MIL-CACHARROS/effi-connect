@@ -1,0 +1,219 @@
+// informe-telegram: informe diario del negocio (ventas, metas, cambios y oportunidades) a un grupo de Telegram.
+//
+// POST /functions/v1/informe-telegram
+//   Con la sesión del dueño (Authorization: Bearer):
+//     { accion: "buscar" }          → comprueba la clave del bot y busca los grupos donde lo agregaron.
+//     { accion: "vista", cuenta }   → devuelve el texto del informe sin enviarlo.
+//     { accion: "probar", cuenta }  → lo envía ya al grupo de esa empresa, marcado como prueba.
+//   Con la cabecera x-sync-token (cron cada hora):
+//     { accion: "cron" }            → envía el de cada empresa que esté en su hora. Uno por día; si falla, reintenta 2 horas.
+//
+// Las ventas se piden a Effi en el momento (MCP "indicadores"); cartera y avisos salen de lo que ya guarda el asistente.
+// La clave del bot vive en el Vault. Va dentro de la dirección de la API de Telegram, así que ningún error de red se
+// devuelve ni se registra tal cual (ver `telegram`).
+
+import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, type Datos, type Ventas } from './mensaje.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const ANON_ENV = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+const MCP = 'https://effi.com.co/mcp';
+const REINTENTOS_H = 2;
+
+type D = Record<string, any>;
+type Cuenta = { slug: string; nombre: string; divisa: string | null; tz_offset_min: number };
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'content-type, apikey, authorization, x-client-info',
+};
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const texto = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 300);
+
+async function sb(path: string, init: RequestInit = {}, token = SERVICE_KEY, apikey = SERVICE_KEY) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...init, headers: { apikey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+  });
+  const t = await res.text();
+  if (!res.ok) throw new Error(`supabase ${path.split('?')[0]} HTTP ${res.status}: ${t.slice(0, 200)}`);
+  return t ? JSON.parse(t) : null;
+}
+const rpc = (fn: string, body: unknown, token?: string, apikey?: string) => sb(`rpc/${fn}`, { method: 'POST', body: JSON.stringify(body) }, token, apikey);
+
+// ───────── Effi ─────────
+class Mcp {
+  sid: string | null = null;
+  id = 1;
+  constructor(private key: string) {}
+  async rpc(method: string, params?: unknown, notificacion = false) {
+    for (let intento = 0; ; intento++) {
+      const h: Record<string, string> = { Authorization: `Bearer ${this.key}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+      if (this.sid) h['Mcp-Session-Id'] = this.sid;
+      const body = notificacion ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id: this.id++, method, params };
+      const res = await fetch(MCP, { method: 'POST', headers: h, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+      if (res.status === 429 && intento < 2) { await res.body?.cancel(); await sleep(Math.min(Number(res.headers.get('retry-after') || 8), 15) * 1000); continue; }
+      this.sid = res.headers.get('Mcp-Session-Id') ?? this.sid;
+      const txt = await res.text();
+      if (!res.ok) throw new Error(`Effi ${method} HTTP ${res.status}`);
+      if (notificacion || !txt.trim()) return null;
+      const datos = txt.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim());
+      return JSON.parse(datos.length ? datos[datos.length - 1] : txt);
+    }
+  }
+  async iniciar() {
+    await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'informe-telegram', version: '1' } });
+    await this.rpc('notifications/initialized', undefined, true).catch(() => {});
+  }
+  async ventas(desde: string, hasta: string): Promise<Ventas> {
+    const r = await this.rpc('tools/call', { name: 'indicadores', arguments: { bloque: 'ventas', desde, hasta } });
+    const t = r?.result?.content?.[0]?.text;
+    if (r?.result?.isError || !t) throw new Error(`Effi no dio las ventas: ${String(t ?? r?.error?.message ?? '').slice(0, 150)}`);
+    const d = JSON.parse(t);
+    // Sin cifras no se envía un informe en cero: es mejor fallar y reintentar.
+    if (d?.disponible === false || typeof d?.kpis?.ventas !== 'number') throw new Error('Effi no tiene listas las ventas');
+    const s: D = d.graficos?.sucursal ?? {};
+    return { kpis: d.kpis, sucursales: (s.ids ?? []).map((id: number, i: number) => ({ id: Number(id), nombre: String(s.categorias?.[i] ?? id), valor: Number(s.valores?.[i] ?? 0) })) };
+  }
+}
+
+const horaLocal = (c: Cuenta) => new Date(Date.now() + c.tz_offset_min * 60_000).toISOString();
+
+async function informe(c: Cuenta, key: string, hora: number, prueba: boolean) {
+  const hoy = horaLocal(c).slice(0, 10), dia = diaDelInforme(hoy, hora), pasado = mismosDiasMesPasado(dia);
+  const mcp = new Mcp(key);
+  await mcp.iniciar();
+  const ventasDia = await mcp.ventas(dia, dia);
+  const mes = await mcp.ventas(inicioMes(dia), dia);
+  // Las comparaciones son un extra: si Effi no las da, el informe sale sin ellas.
+  const semanaPasada = await mcp.ventas(sumarDias(dia, -7), sumarDias(dia, -7)).catch(() => null);
+  const mesPasado = await mcp.ventas(pasado.desde, pasado.hasta).catch(() => null);
+  const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
+  const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=in.(cartera,alertas)&select=bloque,datos`);
+  const cartera = bloques.find((b) => b.bloque === 'cartera')?.datos, alertas = bloques.find((b) => b.bloque === 'alertas')?.datos;
+  const porPagar = (cartera?.flujo_esperado?.series ?? []).find((s: D) => s.nombre === 'Por pagar');
+  return armarMensaje({
+    empresa: c.nombre, dia, moneda: c.divisa || 'COP', parcial: dia === hoy, ventasDia, semanaPasada, mes, mesPasado, datos, prueba,
+    cartera: cartera ? { cxc_vencida: cartera.kpis?.cxc_vencida, cxp_vencida: cartera.kpis?.cxp_vencida, paga_semana: porPagar?.datos?.[0] } : null,
+    alertas: alertas?.alertas ?? [],
+  });
+}
+
+// ───────── Telegram ─────────
+class ErrorTelegram extends Error { constructor(m: string, public migrado?: number) { super(m); } }
+async function telegram(clave: string, metodo: string, cuerpo: unknown = {}) {
+  let res: Response;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${clave}/${metodo}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo), signal: AbortSignal.timeout(20_000),
+    });
+  } catch { throw new ErrorTelegram('Telegram no respondió. Intenta otra vez en un minuto.'); } // el error original trae la clave
+  const j: D | null = await res.json().catch(() => null);
+  if (j?.ok) return j.result;
+  if (res.status === 401 || res.status === 404) throw new ErrorTelegram('Telegram no reconoce la clave del bot. Cópiala otra vez desde BotFather.');
+  if (res.status === 403) throw new ErrorTelegram('El bot ya no está en el grupo o no puede escribir. Agrégalo otra vez al grupo.');
+  throw new ErrorTelegram(`Telegram: ${String(j?.description ?? `error ${res.status}`).slice(0, 150)}`, j?.parameters?.migrate_to_chat_id);
+}
+
+const migrar = (viejo: number, nuevo: number) =>
+  sb(`tg_grupos?chat_id=eq.${viejo}`, { method: 'PATCH', body: JSON.stringify({ chat_id: nuevo }) });
+
+async function enviar(clave: string, chat: number, text: string) {
+  const cuerpo = { text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
+  try { await telegram(clave, 'sendMessage', { chat_id: chat, ...cuerpo }); } catch (e) {
+    // Telegram le cambia el número al grupo cuando lo convierte en supergrupo.
+    if (!(e instanceof ErrorTelegram) || !e.migrado) throw e;
+    await telegram(clave, 'sendMessage', { chat_id: e.migrado, ...cuerpo });
+    await migrar(chat, e.migrado).catch((x) => console.error('migrar', texto(x)));
+  }
+}
+
+async function buscarGrupos(clave: string) {
+  const yo = await telegram(clave, 'getMe');
+  await sb('tg_ajustes?id=eq.true', { method: 'PATCH', body: JSON.stringify({ bot: yo.username }) });
+  const avisos: D[] = await telegram(clave, 'getUpdates', { limit: 100, allowed_updates: ['message', 'my_chat_member'] });
+  const grupos = new Map<number, string>(), fuera = new Set<number>();
+  for (const a of avisos) {
+    const chat = a.my_chat_member?.chat ?? a.message?.chat;
+    if (!chat || !['group', 'supergroup'].includes(chat.type)) continue;
+    const estado = a.my_chat_member?.new_chat_member?.status;
+    if (estado === 'left' || estado === 'kicked' || a.message?.migrate_to_chat_id) {
+      if (a.message?.migrate_to_chat_id) await migrar(chat.id, a.message.migrate_to_chat_id).catch(() => {}); // ya estaba migrado
+      grupos.delete(chat.id); fuera.add(chat.id);
+    } else { grupos.set(chat.id, String(chat.title ?? 'Grupo')); fuera.delete(chat.id); }
+  }
+  if (fuera.size) await sb(`tg_grupos?chat_id=in.(${[...fuera].join(',')})`, { method: 'DELETE' });
+  if (grupos.size) {
+    await sb('tg_grupos?on_conflict=chat_id', {
+      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify([...grupos].map(([chat_id, titulo]) => ({ chat_id, titulo, visto_en: new Date().toISOString() }))),
+    });
+  }
+  return { bot: yo.username, nuevos: grupos.size };
+}
+
+// ───────── Entradas ─────────
+const cuentasTienda = (): Promise<Cuenta[]> => sb('effi_accounts?select=slug,nombre,divisa,tz_offset_min&tipo=eq.tienda&activa=eq.true');
+const llaves = (): Promise<{ slug: string; api_key: string }[]> => rpc('effi_get_api_keys', {});
+
+async function cron() {
+  const [[ajustes], clave] = await Promise.all([sb('tg_ajustes?select=activo,hora'), rpc('tg_clave', {})]);
+  if (!ajustes?.activo || !clave) return { omitido: 'apagado' };
+  const [cuentas, keys, destinos] = await Promise.all([cuentasTienda(), llaves(), sb('tg_destinos?select=cuenta,chat_id') as Promise<D[]>]);
+  const resumen: Record<string, string> = {};
+  await Promise.all(cuentas.map(async (c) => {
+    const destino = destinos.find((d) => d.cuenta === c.slug);
+    const local = horaLocal(c), atraso = Number(local.slice(11, 13)) - ajustes.hora;
+    if (!destino || atraso < 0 || atraso > REINTENTOS_H) return;
+    const fecha = local.slice(0, 10);
+    if (!(await rpc('tg_reclamar', { p_cuenta: c.slug, p_fecha: fecha }))) return;
+    let ok = false, mensaje: string | null = null;
+    try {
+      const key = keys.find((k) => k.slug === c.slug)?.api_key;
+      if (!key) throw new Error('Falta la API key de Effi de esta empresa');
+      await enviar(clave, destino.chat_id, await informe(c, key, ajustes.hora, false));
+      ok = true;
+    } catch (e) { mensaje = texto(e); console.error('informe-telegram', c.slug, mensaje); }
+    await sb(`tg_envios?cuenta=eq.${c.slug}&fecha=eq.${fecha}`, { method: 'PATCH', body: JSON.stringify({ ok, mensaje }) });
+    resumen[c.slug] = ok ? 'enviado' : mensaje!;
+  }));
+  return resumen;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return json(405, { ok: false, mensaje: 'Solo POST' });
+  try {
+    const b: D = await req.json().catch(() => ({}));
+    const sync = req.headers.get('x-sync-token');
+    if (sync) {
+      if (!(await rpc('effi_check_sync_token', { p_token: sync }))) return json(401, { ok: false, mensaje: 'Token inválido' });
+      return json(200, { ok: true, resumen: await cron() });
+    }
+    const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
+    const dueno = token ? await rpc('app_es_owner', {}, token, req.headers.get('apikey') || ANON_ENV).catch(() => false) : false;
+    if (dueno !== true) return json(403, { ok: false, mensaje: 'Solo el dueño del panel puede usar esto.' });
+
+    if (b.accion === 'vista' || b.accion === 'probar') {
+      const c = (await cuentasTienda()).find((x) => x.slug === b.cuenta);
+      const key = (await llaves()).find((k) => k.slug === b.cuenta)?.api_key;
+      if (!c || !key) return json(400, { ok: false, mensaje: 'Esa empresa no está conectada o está pausada.' });
+      const [ajustes] = await sb('tg_ajustes?select=hora');
+      if (b.accion === 'vista') return json(200, { ok: true, texto: await informe(c, key, ajustes.hora, false) });
+      const clave = await rpc('tg_clave', {});
+      const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&select=chat_id`);
+      if (!clave || !destino) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y elige el grupo.' });
+      await enviar(clave, destino.chat_id, await informe(c, key, ajustes.hora, true));
+      return json(200, { ok: true });
+    }
+    if (b.accion === 'buscar') {
+      const clave = await rpc('tg_clave', {});
+      if (!clave) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot.' });
+      return json(200, { ok: true, ...(await buscarGrupos(clave)) });
+    }
+    return json(400, { ok: false, mensaje: 'Acción no válida.' });
+  } catch (e) {
+    console.error('informe-telegram', texto(e));
+    return json(500, { ok: false, mensaje: texto(e) });
+  }
+});

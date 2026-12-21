@@ -39,6 +39,10 @@ verify_jwt = false
 entrypoint = "./functions/informe-imagen/index.tsx"
 verify_jwt = false
 
+# informe-telegram valida ella misma el token del cron o la sesión del dueño.
+[functions.informe-telegram]
+verify_jwt = false
+
 [functions.meta-gasto]
 verify_jwt = false
 

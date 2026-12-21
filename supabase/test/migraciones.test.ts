@@ -1062,4 +1062,71 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.asis_borrar_meta($1)`, [id]));
     expect((await resumen(emp)).metas).toEqual([]);
   });
+  it('informe por Telegram: solo el dueño lo configura, la clave no se devuelve y no se envía dos veces', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('TG_CO', 'Telegram de prueba', 'tienda', 'CO', 'COP', 21) on conflict (slug) do nothing`);
+    const CLAVE = `123456789:${'a'.repeat(35)}`, OTRO_BOT = `987654321:${'b'.repeat(35)}`;
+    const guardar = (q: string, k: string) => como(q, () => db.query(`select public.app_config_guardar_telegram_clave($1)`, [k]));
+    const estado = async (q: string) => (await como(q, () => db.query<{ d: any }>(`select public.app_config_telegram() d`))).rows[0]!.d;
+    const horario = (activo: boolean, hora: number) => como(dueno, () => db.query(`select public.app_config_telegram_horario($1, $2)`, [activo, hora]));
+    const destino = (g: string) => como(dueno, () => db.query(`select public.app_config_telegram_destino('TG_CO', $1)`, [g]));
+    await expect(guardar(otro, CLAVE)).rejects.toThrow(/Solo el dueño/);
+    await expect(guardar(dueno, 'hola')).rejects.toThrow(/clave del bot/);
+    expect(await estado(otro)).toBeNull();
+    await expect(horario(true, 7)).rejects.toThrow(/clave del bot/);
+    await guardar(dueno, CLAVE);
+    await db.exec(`insert into public.tg_grupos (chat_id, titulo) values (-5, 'Informe')`);
+    await expect(horario(true, 7)).rejects.toThrow(/grupo/);
+    await expect(destino('-99')).rejects.toThrow(/Buscar grupos/);
+    await destino('-5');
+    await horario(true, 8);
+    const e = await estado(dueno);
+    expect(JSON.stringify(e)).not.toContain(CLAVE);
+    expect([e.clave, e.activo, e.hora, e.cuentas.find((c: any) => c.slug === 'TG_CO').grupo]).toEqual([true, true, 8, '-5']);
+    // Telegram cambia el número del grupo: el destino lo sigue.
+    await db.exec(`update public.tg_grupos set chat_id = -1005 where chat_id = -5`);
+    expect((await estado(dueno)).cuentas.find((c: any) => c.slug === 'TG_CO').grupo).toBe('-1005');
+    // Un envío por día: no se aparta dos veces, se reintenta si falló y nunca si ya salió.
+    const reclamar = async () => (await db.query<{ r: boolean }>(`select public.tg_reclamar('TG_CO', '2026-12-21') r`)).rows[0]!.r;
+    expect([await reclamar(), await reclamar()]).toEqual([true, false]);
+    await db.exec(`update public.tg_envios set intento_en = now() - interval '1 hour'`);
+    expect(await reclamar()).toBe(true);
+    await db.exec(`update public.tg_envios set ok = true, intento_en = now() - interval '1 hour'`);
+    expect(await reclamar()).toBe(false);
+    for (const f of ['tg_clave()', 'tg_reclamar(text, date)', 'tg_datos(text, date)', 'tg_enviar_programado()']) {
+      const r = await db.query<{ a: boolean; b: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a, has_function_privilege('anon', 'public.${f}', 'execute') b`);
+      expect(r.rows[0]).toEqual({ a: false, b: false });
+    }
+    // Clave nueva del mismo bot conserva los grupos; otro bot los borra; quitarla apaga el envío.
+    await guardar(dueno, CLAVE.replace(/a$/, 'z'));
+    expect((await estado(dueno)).grupos).toHaveLength(1);
+    await guardar(dueno, OTRO_BOT);
+    expect((await estado(dueno)).grupos).toHaveLength(0);
+    await guardar(dueno, '');
+    expect([(await estado(dueno)).clave, (await estado(dueno)).activo]).toEqual([false, false]);
+  });
+  it('informe por Telegram: metas, cambios por categoría e inventario', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('TGD_CO', 'Datos de prueba', 'tienda', 'CO', 'COP', 22) on conflict (slug) do nothing`);
+    const datos = async () => (await db.query<{ d: any }>(`select public.tg_datos('TGD_CO', '2026-12-20') d`)).rows[0]!.d;
+    expect(await datos()).toMatchObject({ metas: [], categorias: null, quietos: null, agotados: { n: 0, top: [] } });
+    const art = (id: number, descripcion: string, categoria: number, stock: number, extra = {}) =>
+      ({ id, descripcion, categoria, nombre_categoria: categoria === 1 ? 'NAVIDAD' : 'HOGAR', gestion_stock: 1, stock_empresa: stock, costo_promedio: 10, ...extra });
+    await db.query(`select public.inv_guardar_articulos('TGD_CO', $1::jsonb, 1, 1, true)`, [JSON.stringify([
+      art(1, 'Luces', 1, 0), art(2, 'Vaso', 2, 10), art(3, 'Florero', 2, 5), art(4, 'Pedido', 2, 0, { stock_en_compras: 9 }),
+    ])]);
+    await db.query(`select public.inv_guardar_ventas('TGD_CO', 30, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30 }, { articulo: 2, unidades: 60 }, { articulo: 4, unidades: 30 }])]);
+    await db.query(`select public.inv_guardar_ventas('TGD_CO', 90, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30 }, { articulo: 2, unidades: 60 }, { articulo: 4, unidades: 30 }])]);
+    const dia = (d: string, f: unknown[]) => db.query(`select public.asis_guardar_dia('TGD_CO', $1::date, $2::jsonb)`, [d, JSON.stringify(f)]);
+    await dia('2026-12-20', [{ sucursal: 1, articulo: 1, unidades: 1, total: 100 }]);
+    expect((await datos()).categorias).toBeNull(); // falta contar el día de la semana pasada
+    await dia('2026-12-13', [{ sucursal: 1, articulo: 1, unidades: 1, total: 40 }, { sucursal: 1, articulo: 2, unidades: 1, total: 30 }]);
+    await db.exec(`insert into public.asis_metas (cuenta, mes, meta, categoria) values ('TGD_CO', '2026-12-01', 500, 1), ('TGD_CO', '2026-12-01', 900, null)`);
+    const d = await datos();
+    expect(d.metas).toEqual([{ meta: 900, sucursal: null, nombre: null, vendido: null }, { meta: 500, sucursal: null, nombre: 'NAVIDAD', vendido: 140 }]);
+    expect(d.categorias).toEqual(expect.arrayContaining([{ nombre: 'NAVIDAD', ahora: 100, antes: 40 }, { nombre: 'HOGAR', ahora: 0, antes: 30 }]));
+    expect(d.agotados).toEqual({ n: 1, top: [{ nombre: 'Luces', u30: 30 }] }); // lo que ya viene en compras no cuenta
+    expect(d.por_agotarse).toEqual({ n: 1, top: [{ nombre: 'Vaso', stock: 10, dias: 5 }] });
+    expect(d.quietos).toEqual({ n: 1, valor: 50 });
+  });
 });

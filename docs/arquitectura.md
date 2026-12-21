@@ -24,7 +24,7 @@ supabase/           Migraciones, Edge Functions (sync, webhook, agente, informes
 1. **Webhook** (`effi-webhook`): guarda el aviso y responde en < 5 s.
 2. **Sync** (`effi-sync`, cron cada minuto): trae cada recurso desde su cursor y avanza las cargas históricas; Postgres mapea y hace upsert idempotente.
 3. **Agente** (`auto-convertir`, `auto-vigilancia`): convierte órdenes en guías y vigila novedades según la configuración de cada cuenta.
-4. **Informes** (`informe-diario`, `informe-imagen`) y **TRM diaria** (`trm-diaria`) para la vista multi-moneda.
+4. **Informes** (`informe-diario` por correo, `informe-telegram` por Telegram, `informe-imagen`) y **TRM diaria** (`trm-diaria`) para la vista multi-moneda.
 
 ## Lo que se suma desde iComfly y Effi-System (hoja de ruta)
 | Módulo | De dónde sale | Cómo se conecta |

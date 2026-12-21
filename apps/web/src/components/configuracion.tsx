@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Copy, KeyRound, Pause, Pencil, Play, Plus, Radio, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
+import { InformeTelegram } from "@/components/informe-telegram";
 import { entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import type { ModoFide } from "@/lib/modulos";
@@ -128,6 +129,8 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
           )}
         </div>
       </section>
+
+      <InformeTelegram />
 
       <ModulosPanel modo={fide} />
       <AccesoPanel libre={entradaLibre} onCambio={refrescar} />

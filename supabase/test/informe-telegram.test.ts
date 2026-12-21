@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { LIMITE, armarMensaje, diaDelInforme, mismosDiasMesPasado, type Entrada } from '../functions/informe-telegram/mensaje.ts';
+
+const base = (): Entrada => ({
+  empresa: 'Tienda <Demo> & Cía', dia: '2026-12-20', moneda: 'COP', parcial: false,
+  ventasDia: { kpis: { ventas: 1_100_000, documentos: 10 }, sucursales: [{ id: 1, nombre: 'Norte', valor: 800_000 }, { id: 2, nombre: 'Sur', valor: 300_000 }] },
+  semanaPasada: { kpis: { ventas: 1_000_000 }, sucursales: [] },
+  mes: { kpis: { ventas: 20_000_000 }, sucursales: [{ id: 1, nombre: 'Norte', valor: 15_000_000 }, { id: 2, nombre: 'Sur', valor: 5_000_000 }] },
+  mesPasado: { kpis: { ventas: 25_000_000 }, sucursales: [] },
+  datos: {
+    metas: [
+      { meta: 42_000_000, sucursal: null, nombre: null, vendido: null }, { meta: 5_000_000, sucursal: 2, nombre: null, vendido: null },
+      { meta: 1_000_000, sucursal: 1, nombre: 'NAVIDAD', vendido: 900_000 },
+    ],
+    categorias: [{ nombre: 'NAVIDAD', ahora: 500, antes: 100 }, { nombre: 'HOGAR', ahora: 50, antes: 90 }],
+    agotados: { n: 2, top: [{ nombre: 'Vaso', u30: 30 }] }, por_agotarse: { n: 1, top: [{ nombre: 'Plato', stock: 3, dias: 2 }] }, quietos: { n: 4, valor: 80_000 },
+  },
+  cartera: { cxc_vencida: 700_000, cxp_vencida: 0, paga_semana: 200_000 }, alertas: [{ titulo: 'Cajas abiertas', cantidad: 7 }],
+});
+
+describe('informe de Telegram', () => {
+  it('en la mañana informa el día anterior; en la noche, el mismo día', () => {
+    expect(diaDelInforme('2026-12-01', 7)).toBe('2026-11-30');
+    expect(diaDelInforme('2026-12-01', 20)).toBe('2026-12-01');
+  });
+  it('compara los mismos días del mes pasado, también con meses más cortos y en enero', () => {
+    expect(mismosDiasMesPasado('2026-12-20')).toEqual({ desde: '2026-11-01', hasta: '2026-11-20' });
+    expect(mismosDiasMesPasado('2026-03-31')).toEqual({ desde: '2026-02-01', hasta: '2026-02-28' });
+    expect(mismosDiasMesPasado('2027-01-05')).toEqual({ desde: '2026-12-01', hasta: '2026-12-05' });
+  });
+  it('trae ventas, metas, cambios y oportunidades', () => {
+    const t = armarMensaje(base());
+    expect(t).toContain('Tienda &lt;Demo&gt; &amp; Cía');
+    expect(t).toContain('Domingo 20 de diciembre');
+    expect(t).toContain('🔼 10% más que el domingo pasado');
+    expect(t).toContain('🔻 20% menos que los mismos días del mes pasado');
+    // 20 M en 20 días → 31 M a fin de mes: no alcanza 42 M. Faltan 22 M en 11 días.
+    expect(t).toContain('🟠 Toda la empresa: 47% de $ 42.000.000\n   Faltan $ 22.000.000: $ 2.000.000 por día');
+    expect(t).toContain('✅ Sur: 100% de $ 5.000.000. ¡Cumplida!');
+    expect(t).toContain('🟢 Norte · NAVIDAD: 90%');
+    expect(t).toContain('🔼 Subió: NAVIDAD (+$ 400)');
+    expect(t).toContain('🔻 Bajó: HOGAR (−$ 40)');
+    expect(t).toContain('2 agotados que sí se venden');
+    expect(t).toContain('Te deben $ 700.000');
+    expect(t).not.toContain('Pagos vencidos');
+    expect(t).toContain('Cajas abiertas: 7');
+  });
+  it('con el día a medias lo dice y no compara categorías; sin datos extra no inventa', () => {
+    const e = base();
+    e.parcial = true; e.semanaPasada = null; e.mesPasado = null; e.cartera = null; e.alertas = [];
+    e.datos = { metas: [], categorias: e.datos.categorias, agotados: { n: 0, top: [] }, por_agotarse: { n: 0, top: [] }, quietos: null };
+    const t = armarMensaje(e);
+    expect(t).toContain('(hasta ahora)');
+    expect(t).not.toMatch(/pasado|Subió|Para mejorar/);
+    expect(t).toContain('Todavía no hay metas');
+  });
+  it('nunca pasa el máximo de Telegram ni deja etiquetas abiertas', () => {
+    const e = base();
+    e.empresa = '&'.repeat(700);
+    e.datos.metas = Array.from({ length: 6 }, () => ({ meta: 10, sucursal: 1, nombre: '&'.repeat(90), vendido: 1 }));
+    const t = armarMensaje(e);
+    expect(t.length).toBeLessThanOrEqual(LIMITE);
+    expect(t.split('<b>').length).toBe(t.split('</b>').length);
+  });
+});
