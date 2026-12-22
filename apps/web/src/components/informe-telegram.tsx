@@ -27,7 +27,7 @@ const HORAS = [5, 6, 7, 8, 9, 10, 18, 19, 20, 21];
 const nombreHora = (h: number) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
 const cuenta = (h: number) => (h < 12 ? "las ventas del día anterior, completo" : "las ventas de ese mismo día, hasta esa hora");
 
-async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; sin_voz?: string | null }> {
+async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; sin_voz?: string; voz_reserva?: string }> {
   try {
     const { data } = await createClient().auth.getSession();
     const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/informe-telegram`, {
@@ -76,7 +76,7 @@ export function InformeTelegram() {
     const r = await llamar({ accion: "probar", cuenta: d.cuenta, grupo: d.grupo });
     await cargar(); // el grupo pudo cambiar de número en Telegram
     setOcupado(null);
-    setAviso(r.ok ? { ok: !r.sin_voz, texto: r.sin_voz ? `El informe llegó a «${titulo}», pero sin nota de voz: ${r.sin_voz}` : `Enviado a «${titulo}». Míralo en Telegram.` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
+    setAviso(r.ok ? { ok: !r.sin_voz, texto: r.sin_voz ? `El informe llegó a «${titulo}», pero sin nota de voz: ${r.sin_voz}` : `Enviado a «${titulo}». Míralo en Telegram.${r.voz_reserva ? ` La voz paisa no estuvo disponible y salió la de reserva (${r.voz_reserva}).` : ""}` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
   }
   const marcar = (grupo: string, cuenta: string, secciones: string[]) =>
     guardar("app_config_telegram_destino", { p_grupo: grupo, p_cuenta: cuenta, p_secciones: secciones }, "Guardado.");

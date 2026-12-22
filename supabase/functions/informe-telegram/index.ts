@@ -17,7 +17,7 @@
 
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
-import { hablar } from './voz.ts';
+import { crearVoz, hablar } from './voz.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -194,8 +194,23 @@ async function enviar(clave: string, chat: number, informe: string) {
   return chat;
 }
 
-// Saludo de voz. Nunca detiene el informe: devuelve null si salió (o está apagada) o el motivo si no se pudo.
-async function saludar(clave: string, chat: number): Promise<string | null> {
+// La voz creada queda guardada. Si no se puede crear, se intenta una sola vez por ejecución y se usa la de reserva.
+let vozFallo: string | null = null;
+let creando: Promise<string | null> | null = null; // dos envíos a la vez no crean dos voces
+const vozPropia = (llave: string) => creando ??= buscarOCrearVoz(llave).finally(() => { creando = null; });
+async function buscarOCrearVoz(llave: string): Promise<string | null> {
+  const [a] = await sb('tg_ajustes?select=voz_id');
+  if (a?.voz_id || vozFallo) return a?.voz_id ?? null;
+  try {
+    const id = await crearVoz(llave);
+    await sb('tg_ajustes?id=eq.true', { method: 'PATCH', body: JSON.stringify({ voz_id: id }) });
+    return id;
+  } catch (e) { vozFallo = texto(e); console.error('crear voz', vozFallo); return null; }
+}
+
+// Saludo de voz. Nunca detiene el informe: devuelve null si salió bien (o está apagado); si no, el motivo.
+type Saludo = { sin_voz?: string; voz_reserva?: string } | null;
+async function saludar(clave: string, chat: number): Promise<Saludo> {
   try {
     const [g] = await sb(`tg_grupos?chat_id=eq.${chat}&select=voz,voz_texto,voz_archivo`);
     if (!g?.voz) return null;
@@ -204,8 +219,10 @@ async function saludar(clave: string, chat: number): Promise<string | null> {
       catch (e) { console.error('voz guardada', texto(e)); } // se vuelve a generar
     }
     const llave = await rpc('tg_gemini', {});
-    if (!llave) return 'Falta la llave de Gemini para la nota de voz';
-    const { audio, segundos } = await hablar(llave, g.voz_texto);
+    if (!llave) return { sin_voz: 'Falta la llave de Gemini para la nota de voz' };
+    const vozId = await vozPropia(llave);
+    const { audio, segundos, propia, perdida, error } = await hablar(llave, g.voz_texto, vozId);
+    if (perdida) await sb(`tg_ajustes?voz_id=eq.${encodeURIComponent(vozId!)}`, { method: 'PATCH', body: JSON.stringify({ voz_id: null }) });
     const { r, chat: final } = await mandar(clave, chat, 'sendVoice', (chat_id) => {
       const f = new FormData();
       f.set('chat_id', String(chat_id)); f.set('duration', String(segundos)); f.set('voice', audio, 'saludo.mp3');
@@ -213,9 +230,10 @@ async function saludar(clave: string, chat: number): Promise<string | null> {
     });
     // El filtro por frase evita guardar un audio viejo si el dueño la cambió mientras tanto.
     const archivo = r.voice?.file_id;
-    if (archivo) await sb(`tg_grupos?chat_id=eq.${final}&voz_texto=eq.${encodeURIComponent(g.voz_texto)}`, { method: 'PATCH', body: JSON.stringify({ voz_archivo: archivo }) });
-    return null;
-  } catch (e) { console.error('saludar', texto(e)); return texto(e); }
+    // La voz de reserva no se guarda: el siguiente envío vuelve a intentar con la propia.
+    if (archivo && propia) await sb(`tg_grupos?chat_id=eq.${final}&voz_texto=eq.${encodeURIComponent(g.voz_texto)}`, { method: 'PATCH', body: JSON.stringify({ voz_archivo: archivo }) });
+    return propia ? null : { voz_reserva: vozFallo ?? error };
+  } catch (e) { console.error('saludar', texto(e)); return { sin_voz: texto(e) }; }
 }
 
 async function buscarGrupos(clave: string) {
@@ -264,7 +282,7 @@ async function cron() {
   if (!ajustes?.activo) return { omitido: 'apagado' };
   const [cuentas, keys, destinos] = await Promise.all([cuentasTienda(), llaves(), sb('tg_destinos?select=cuenta,chat_id,secciones') as Promise<D[]>]);
   const resumen: Record<string, string> = {};
-  const saludos = new Map<number, Promise<string | null>>(); // un solo saludo aunque reciba varias empresas
+  const saludos = new Map<number, Promise<Saludo>>(); // un solo saludo aunque reciba varias empresas
   await Promise.all(cuentas.map(async (c) => {
     const suyos = destinos.filter((d) => d.cuenta === c.slug);
     const local = horaLocal(c), atraso = Number(local.slice(11, 13)) - ajustes.hora;
@@ -280,7 +298,7 @@ async function cron() {
         datos ??= cifras(c, key, ajustes.hora, suyos.flatMap((x) => x.secciones));
         const t = armarMensaje({ ...(await datos), secciones: d.secciones });
         if (!saludos.has(d.chat_id)) saludos.set(d.chat_id, saludar(clave, d.chat_id));
-        mensaje = await saludos.get(d.chat_id)!;
+        mensaje = (await saludos.get(d.chat_id))?.sin_voz ?? null;
         chat = await enviar(clave, d.chat_id, t);
         ok = true;
       } catch (e) { mensaje = texto(e); console.error('informe-telegram', c.slug, mensaje); }
@@ -316,9 +334,10 @@ Deno.serve(async (req) => {
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);
       if (!clave || !destino) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y marca qué recibe ese grupo.' });
       const t = armarMensaje({ ...(await cifras(c, key, ajustes.hora, destino.secciones)), secciones: destino.secciones, prueba: true });
-      const sinVoz = await saludar(clave, destino.chat_id);
+      vozFallo = null; // la prueba siempre vuelve a intentar
+      const saludo = await saludar(clave, destino.chat_id);
       await enviar(clave, destino.chat_id, t);
-      return json(200, { ok: true, sin_voz: sinVoz });
+      return json(200, { ok: true, ...saludo });
     }
     if (b.accion === 'buscar') {
       const clave = await rpc('tg_clave', {});
