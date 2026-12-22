@@ -1,4 +1,4 @@
-// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario y cartera) a grupos y personas por Telegram,
+// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario, logística, contabilidad y cartera) a grupos y personas por Telegram,
 // con una nota de voz que saluda antes del informe (ver voz.ts).
 //
 // POST /functions/v1/informe-telegram
@@ -13,7 +13,7 @@
 // La clave del bot vive en el Vault. Va dentro de la dirección de la API de Telegram, así que ningún error de red se
 // devuelve ni se registra tal cual (ver `telegram`).
 
-import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, type Datos, type Entrada, type Ventas } from './mensaje.ts';
+import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, type Datos, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { hablar } from './voz.ts';
 
@@ -68,22 +68,47 @@ class Mcp {
     await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'informe-telegram', version: '1' } });
     await this.rpc('notifications/initialized', undefined, true).catch(() => {});
   }
-  async ventas(desde: string, hasta: string): Promise<Ventas> {
-    const r = await this.rpc('tools/call', { name: 'indicadores', arguments: { bloque: 'ventas', desde, hasta } });
+  // `clave` es la cifra que no puede faltar: sin ella no se informa un cero que no es cierto.
+  async bloque(bloque: string, clave: string, desde: string, hasta: string): Promise<D> {
+    const r = await this.rpc('tools/call', { name: 'indicadores', arguments: { bloque, desde, hasta } });
     const t = r?.result?.content?.[0]?.text;
-    if (r?.result?.isError || !t) throw new Error(`Effi no dio las ventas: ${String(t ?? r?.error?.message ?? '').slice(0, 150)}`);
+    if (r?.result?.isError || !t) throw new Error(`Effi no dio ${bloque}: ${String(t ?? r?.error?.message ?? '').slice(0, 150)}`);
     const d = JSON.parse(t);
-    // Sin cifras no se envía un informe en cero: es mejor fallar y reintentar.
-    if (d?.disponible === false || typeof d?.kpis?.ventas !== 'number') throw new Error('Effi no tiene listas las ventas');
+    if (d?.disponible === false || typeof d?.kpis?.[clave] !== 'number') throw new Error(`Effi no tiene listo: ${bloque}`);
+    return d;
+  }
+  async ventas(desde: string, hasta: string): Promise<Ventas> {
+    const d = await this.bloque('ventas', 'ventas', desde, hasta);
     const s: D = d.graficos?.sucursal ?? {};
     return { kpis: d.kpis, sucursales: (s.ids ?? []).map((id: number, i: number) => ({ id: Number(id), nombre: String(s.categorias?.[i] ?? id), valor: Number(s.valores?.[i] ?? 0) })) };
   }
 }
 
+const barras = (g: D | undefined) => ((g?.ids ?? g?.categorias ?? []) as unknown[]).map((id, i) => ({ id: String(id), nombre: String(g?.categorias?.[i] ?? id), valor: Number(g?.valores?.[i] ?? 0) }));
+
+// Los saldos de bancos y cajas de Effi no se usan: solo son ciertos si la empresa registra allí todos los movimientos del banco.
+async function logistica(mcp: Mcp, dia: string): Promise<Entrada['logistica']> {
+  const hoy = await mcp.bloque('logistica', 'guias', dia, dia), mes = await mcp.bloque('logistica', 'guias', sumarDias(dia, -29), dia);
+  const estados = barras(mes.graficos?.estado), estado = (id: number) => estados.find((x) => x.id === String(id))?.valor ?? 0;
+  return {
+    guias_dia: hoy.kpis.guias, flete_dia: hoy.kpis.flete ?? 0, guias_30: mes.kpis.guias, con_estado: mes.kpis.guias_effi ?? 0,
+    pct_entregadas: mes.kpis.pct_entregadas ?? 0, pct_devueltas: mes.kpis.pct_devoluciones ?? 0, dias_entrega: mes.kpis.dias_entrega_promedio ?? null,
+    sin_despachar: estado(1), en_camino: estado(2) + estado(8), novedades: estado(3), en_oficina: estado(9),
+  };
+}
+async function contabilidad(mcp: Mcp, dia: string, pasado: { desde: string; hasta: string }): Promise<Entrada['contabilidad']> {
+  const caja = await mcp.bloque('tesoreria', 'ingresos', dia, dia), compras = await mcp.bloque('compras', 'compras', inicioMes(dia), dia);
+  const antes = await mcp.bloque('compras', 'compras', pasado.desde, pasado.hasta).catch(() => null);
+  return {
+    entro: caja.kpis.ingresos, salio: caja.kpis.egresos ?? 0, compras_mes: compras.kpis.compras, compras_antes: antes?.kpis.compras ?? null,
+    egresos: barras(compras.graficos?.egresos_categoria).map(({ nombre, valor }) => ({ nombre, valor })),
+  };
+}
+
 const horaLocal = (c: Cuenta) => new Date(Date.now() + c.tz_offset_min * 60_000).toISOString();
 
 // Las cifras de una empresa se piden una sola vez, aunque vayan a varios grupos.
-async function cifras(c: Cuenta, key: string, hora: number): Promise<Entrada> {
+async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]): Promise<Entrada> {
   const hoy = horaLocal(c).slice(0, 10), dia = diaDelInforme(hoy, hora), pasado = mismosDiasMesPasado(dia);
   const mcp = new Mcp(key);
   await mcp.iniciar();
@@ -92,6 +117,9 @@ async function cifras(c: Cuenta, key: string, hora: number): Promise<Entrada> {
   // Las comparaciones son un extra: si Effi no las da, el informe sale sin ellas.
   const semanaPasada = await mcp.ventas(sumarDias(dia, -7), sumarDias(dia, -7)).catch(() => null);
   const mesPasado = await mcp.ventas(pasado.desde, pasado.hasta).catch(() => null);
+  const extra = <T>(s: Seccion, f: () => Promise<T>) => secciones.includes(s) ? f().catch((e) => { console.error(s, c.slug, texto(e)); return null; }) : Promise.resolve(null);
+  const envios = await extra('logistica', () => logistica(mcp, dia));
+  const cuentas = await extra('contabilidad', () => contabilidad(mcp, dia, pasado));
   const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
   const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=in.(cartera,alertas)&select=bloque,datos`);
   const cartera = bloques.find((b) => b.bloque === 'cartera')?.datos, alertas = bloques.find((b) => b.bloque === 'alertas')?.datos;
@@ -99,7 +127,7 @@ async function cifras(c: Cuenta, key: string, hora: number): Promise<Entrada> {
   return {
     empresa: c.nombre, dia, moneda: c.divisa || 'COP', parcial: dia === hoy, ventasDia, semanaPasada, mes, mesPasado, datos,
     cartera: cartera ? { cxc_vencida: cartera.kpis?.cxc_vencida, cxp_vencida: cartera.kpis?.cxp_vencida, paga_semana: porPagar?.datos?.[0] } : null,
-    alertas: alertas?.alertas ?? [],
+    alertas: alertas?.alertas ?? [], logistica: envios, contabilidad: cuentas,
   };
 }
 
@@ -186,7 +214,7 @@ async function buscarGrupos(clave: string) {
     const filas = [...vistos].map(([chat_id, { tipo, titulo }]) => ({ chat_id, tipo, titulo, visto_en: new Date().toISOString() }));
     if (filas.length) {
       // Las personas nuevas entran con su saludo; a las que ya estaban no se les toca la frase.
-      const nuevas = filas.filter((f) => f.tipo === 'persona').map((f) => ({ ...f, voz_texto: `${vistos.get(f.chat_id)!.nombre}, te envío el informe diario. ¡Que tengas un buen día!` }));
+      const nuevas = filas.filter((f) => f.tipo === 'persona').map((f) => ({ ...f, voz_texto: `${vistos.get(f.chat_id)!.nombre}, te envío este informe para que lo analices, nos puedas orientar y tomemos las mejores decisiones.` }));
       if (nuevas.length) await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates' }, body: JSON.stringify(nuevas) });
       await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
     }
@@ -218,7 +246,7 @@ async function cron() {
       let ok = false, mensaje: string | null = null, chat: number = d.chat_id;
       try {
         if (!key) throw new Error('Falta la API key de Effi de esta empresa');
-        datos ??= cifras(c, key, ajustes.hora);
+        datos ??= cifras(c, key, ajustes.hora, suyos.flatMap((x) => x.secciones));
         const t = armarMensaje({ ...(await datos), secciones: d.secciones });
         if (!saludos.has(d.chat_id)) saludos.set(d.chat_id, saludar(clave, d.chat_id));
         mensaje = await saludos.get(d.chat_id)!;
@@ -251,12 +279,12 @@ Deno.serve(async (req) => {
       const key = (await llaves()).find((k) => k.slug === b.cuenta)?.api_key;
       if (!c || !key) return json(400, { ok: false, mensaje: 'Esa empresa no está conectada o está pausada.' });
       const [ajustes] = await sb('tg_ajustes?select=hora');
-      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora)) });
+      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['logistica', 'contabilidad'])) });
       const clave = await rpc('tg_clave', {});
       const grupo = /^-?\d+$/.test(String(b.grupo)) ? String(b.grupo) : '0';
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);
       if (!clave || !destino) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y marca qué recibe ese grupo.' });
-      const t = armarMensaje({ ...(await cifras(c, key, ajustes.hora)), secciones: destino.secciones, prueba: true });
+      const t = armarMensaje({ ...(await cifras(c, key, ajustes.hora, destino.secciones)), secciones: destino.secciones, prueba: true });
       const sinVoz = await saludar(clave, destino.chat_id);
       await enviar(clave, destino.chat_id, t);
       return json(200, { ok: true, sin_voz: sinVoz });
