@@ -1081,6 +1081,7 @@ describe('migraciones de Supabase', () => {
     await expect(destino('-99')).rejects.toThrow(/Buscar grupos/);
     await expect(destino('-5', ['claves'])).rejects.toThrow(/check/);
     await destino('-5', ['ventas', 'cartera']);
+    await destino('-6', ['logistica', 'contabilidad']);
     await destino('-6', ['agotados', 'enlinea']);
     await horario(true, 8);
     const e = await estado(dueno);
@@ -1120,7 +1121,7 @@ describe('migraciones de Supabase', () => {
     const frase = (await fila()).voz_texto;
     await expect(voz(otro, true, 'x')).rejects.toThrow(/Solo el dueño/);
     await expect(voz(dueno, true, ' ')).rejects.toThrow(/Escribe/);
-    await expect(voz(dueno, true, 'a'.repeat(201))).rejects.toThrow(/200/);
+    await expect(voz(dueno, true, 'a'.repeat(301))).rejects.toThrow(/300/);
     await voz(dueno, false, frase);
     expect(await fila()).toEqual({ voz: false, voz_texto: frase, voz_archivo: 'audio1' });
     await voz(dueno, true, ' Ana,  te envío el informe ');

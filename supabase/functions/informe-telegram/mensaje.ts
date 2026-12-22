@@ -9,7 +9,7 @@ export type Datos = {
   por_agotarse: { n: number; top: { nombre: string; stock: number; dias: number }[] };
   quietos: { n: number; valor: number } | null;
 };
-export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'cartera';
+export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'cartera';
 export type Entrada = {
   secciones?: Seccion[];        // lo que recibe el grupo; sin esto, todo
   empresa: string; dia: string; moneda: string;
@@ -18,6 +18,12 @@ export type Entrada = {
   datos: Datos;
   cartera: { cxc_vencida?: number; cxp_vencida?: number; paga_semana?: number } | null;
   alertas: { titulo: string; cantidad: number }[];
+  // null = se pidió y Effi no la dio
+  logistica?: {
+    guias_dia: number; flete_dia: number; guias_30: number; con_estado: number; pct_entregadas: number; pct_devueltas: number; dias_entrega: number | null;
+    sin_despachar: number; en_camino: number; novedades: number; en_oficina: number;
+  } | null;
+  contabilidad?: { entro: number; salio: number; compras_mes: number; compras_antes: number | null; egresos: { nombre: string; valor: number }[] } | null;
   prueba?: boolean;
 };
 
@@ -42,9 +48,13 @@ export const diaDelInforme = (hoy: string, hora: number) => (hora < 12 ? sumarDi
 // En Effi la tienda en línea es una sucursal más: se reconoce por el nombre.
 const EN_LINEA = /internet|en l[ií]nea|online|virtual|e-?commerce|\bweb\b/i;
 
+// Plata que solo cambia de caja: en Effi se registra como egreso, pero no es un gasto.
+const INTERNO = /recogida|cierre|traslado|consignaci/i;
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const corto = (s: string, n = 45) => esc(s.trim().length > n ? `${s.trim().slice(0, n - 1).trimEnd()}…` : s.trim());
 const num = (x: number) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(x);
+const dec = (x: number) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(x);
 
 function cambio(ahora: number, antes: number): string | null {
   if (!(antes > 0)) return null;
@@ -105,6 +115,29 @@ export function armarMensaje(e: Entrada): string {
     const baja = difs.filter((x) => x.dif < 0).sort((a, b) => a.dif - b.dif).slice(0, 3);
     const lineas = [...(sube.length ? [`🔼 Subió: ${sube.map(linea).join(', ')}`] : []), ...(baja.length ? [`🔻 Bajó: ${baja.map(linea).join(', ')}`] : [])];
     if (lineas.length) partes.push(`🔄 <b>Cambios contra el ${semana} pasado</b>\n${lineas.join('\n')}`);
+  }
+
+  // Logística
+  if (va('logistica') && e.logistica === null) partes.push('🚚 <b>Envíos</b>\nEffi no entregó estas cifras hoy.');
+  else if (va('logistica') && e.logistica?.guias_30) {
+    const g = e.logistica;
+    const x = [g.guias_dia ? `🚚 <b>Envíos del día: ${num(g.guias_dia)} ${g.guias_dia === 1 ? 'guía' : 'guías'}</b> · flete ${plata(g.flete_dia)}` : '🚚 <b>Envíos: ese día no se hicieron guías</b>'];
+    if (g.con_estado) x.push(`Últimos 30 días: ${num(g.guias_30)} guías, ${num(g.pct_entregadas)}% entregadas y ${num(g.pct_devueltas)}% devueltas${g.dias_entrega ? ` · ${dec(g.dias_entrega)} días en llegar` : ''}`);
+    if (g.en_camino) x.push(`• En camino: ${num(g.en_camino)}`);
+    if (g.en_oficina) x.push(`• Esperan en oficina: ${num(g.en_oficina)}. Avísales a esos clientes para que no se devuelvan`);
+    if (g.novedades) x.push(`• Con novedad: ${num(g.novedades)}. Hay que resolverlas`);
+    if (g.sin_despachar) x.push(`• Con guía hecha y sin salir: ${num(g.sin_despachar)}`);
+    partes.push(x.join('\n'));
+  }
+
+  // Contabilidad (lo que hay en Effi)
+  if (va('contabilidad') && e.contabilidad === null) partes.push('🧮 <b>Contabilidad</b>\nEffi no entregó estas cifras hoy.');
+  else if (va('contabilidad') && e.contabilidad) {
+    const k = e.contabilidad, cc = cambio(k.compras_mes, k.compras_antes ?? 0);
+    const gastos = k.egresos.filter((g) => g.valor > 0 && !INTERNO.test(g.nombre)).sort((a, b) => b.valor - a.valor).slice(0, 4);
+    partes.push([`🧮 <b>Contabilidad</b>`, `Entró a cajas y bancos: ${plata(k.entro)}`, `Salió: ${plata(k.salio)} (incluye recogidas y cierres de caja)`,
+      `Compras del 1 al ${nDia}: ${plata(k.compras_mes)}`, ...(cc ? [`${cc} los mismos días del mes pasado (${plata(k.compras_antes!)})`] : []),
+      ...(gastos.length ? [`Lo que más se pagó en ${mes}:`, ...gastos.map((g) => `• ${corto(g.nombre)}: ${plata(g.valor)}`)] : [])].join('\n'));
   }
 
   // Oportunidades

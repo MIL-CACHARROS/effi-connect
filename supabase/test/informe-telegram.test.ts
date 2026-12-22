@@ -54,6 +54,24 @@ describe('informe de Telegram', () => {
     expect(t).not.toMatch(/pasado|Subió|Para mejorar/);
     expect(t).toContain('Todavía no hay metas');
   });
+  it('logística: trae lo que hay que hacer y calla si la empresa no usa guías', () => {
+    const logistica = { guias_dia: 12, flete_dia: 401_180, guias_30: 150, con_estado: 134, pct_entregadas: 54.5, pct_devueltas: 10.4, dias_entrega: 4.3, sin_despachar: 11, en_camino: 21, novedades: 0, en_oficina: 15 };
+    const t = armarMensaje({ ...base(), secciones: ['logistica'], logistica });
+    expect(t).toContain('Envíos del día: 12 guías</b> · flete $ 401.180');
+    expect(t).toContain('150 guías, 55% entregadas y 10% devueltas · 4,3 días en llegar');
+    expect(t).toContain('Esperan en oficina: 15');
+    expect(t).not.toMatch(/novedad:|Ventas|Contabilidad/);
+    expect(armarMensaje({ ...base(), secciones: ['logistica'], logistica: { ...logistica, guias_30: 0 } })).not.toContain('Envíos');
+    expect(armarMensaje({ ...base(), secciones: ['logistica'], logistica: null })).toContain('Effi no entregó estas cifras');
+  });
+  it('contabilidad: los movimientos entre cajas no se muestran como pagos', () => {
+    const contabilidad = { entro: 1000, salio: 400, compras_mes: 900, compras_antes: 1000, egresos: [{ nombre: 'RECOGIDA DE DINERO', valor: 999 }, { nombre: 'CIERRE DE CAJA', valor: 500 }, { nombre: 'ARRIENDO', valor: 100 }, { nombre: 'NÓMINA', valor: 300 }] };
+    const t = armarMensaje({ ...base(), secciones: ['contabilidad'], contabilidad });
+    expect(t).toContain('Compras del 1 al 20: $ 900\n🔻 10% menos que los mismos días del mes pasado ($ 1.000)');
+    expect(t).toContain('• NÓMINA: $ 300\n• ARRIENDO: $ 100');
+    expect(t).not.toMatch(/RECOGIDA|CIERRE|Envíos/);
+    expect(armarMensaje(base())).not.toMatch(/Contabilidad|Envíos/);
+  });
   it('cada grupo recibe solo lo que tiene marcado', () => {
     const inv = armarMensaje({ ...base(), secciones: ['agotados'] });
     expect(inv).toContain('agotados');

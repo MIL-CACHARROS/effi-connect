@@ -16,10 +16,11 @@ type Estado = {
 const SECCIONES = [
   { id: "ventas", nombre: "Ventas" }, { id: "metas", nombre: "Metas" }, { id: "cambios", nombre: "Qué subió y bajó" },
   { id: "agotados", nombre: "Agotados" }, { id: "quietos", nombre: "Productos quietos" }, { id: "enlinea", nombre: "Tienda en línea" },
+  { id: "logistica", nombre: "Logística" }, { id: "contabilidad", nombre: "Contabilidad" },
   { id: "cartera", nombre: "Deudas y avisos" },
 ];
-// Lo que se marca al activar una empresa en un grupo: las deudas quedan por fuera hasta que el dueño las marque.
-const INICIALES = ["ventas", "metas", "cambios", "agotados", "quietos"];
+// Lo que se marca al activar una empresa en un grupo: las deudas y la contabilidad quedan por fuera hasta que el dueño las marque.
+const INICIALES = ["ventas", "metas", "cambios", "agotados", "quietos", "logistica"];
 const CAMPO = "min-w-0 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 disabled:opacity-50";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
 const HORAS = [5, 6, 7, 8, 9, 10, 18, 19, 20, 21];
@@ -172,7 +173,7 @@ function Voz({ chat, gemini, ocupado, onGuardar }: { chat: Chat; gemini: boolean
       </label>
       {chat.voz && (
         <form className="flex flex-wrap items-center gap-2 pl-6" onSubmit={(e) => { e.preventDefault(); onGuardar(true, texto); }}>
-          <textarea rows={2} maxLength={200} value={texto} disabled={ocupado} onChange={(e) => setTexto(e.target.value)} aria-label={`Lo que dice la nota de voz para ${chat.titulo}`} className={`${CAMPO} w-full`} />
+          <textarea rows={2} maxLength={300} value={texto} disabled={ocupado} onChange={(e) => setTexto(e.target.value)} aria-label={`Lo que dice la nota de voz para ${chat.titulo}`} className={`${CAMPO} w-full`} />
           {texto.trim() !== chat.voz_texto && <button type="submit" disabled={ocupado || !texto.trim()} className={BOTON}>Guardar frase</button>}
           {!gemini && <p className="text-xs text-amber">Falta la llave de Gemini (arriba, en esta misma pantalla). Sin ella el informe llega sin voz.</p>}
         </form>
