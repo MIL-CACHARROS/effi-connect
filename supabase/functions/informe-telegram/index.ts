@@ -1,4 +1,4 @@
-// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario, logística, contabilidad y cartera) a grupos y personas por Telegram,
+// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario, logística, contabilidad, proveedores y cartera) a grupos y personas por Telegram,
 // con una nota de voz que saluda antes del informe (ver voz.ts).
 //
 // POST /functions/v1/informe-telegram
@@ -9,11 +9,13 @@
 //   Con la cabecera x-sync-token (cron cada hora):
 //     { accion: "cron" }            → anota personas y grupos nuevos y envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
 //
-// Las ventas se piden a Effi en el momento (MCP "indicadores"); cartera y avisos salen de lo que ya guarda el asistente.
+// Las ventas se piden a Effi en el momento (MCP "indicadores"); los avisos salen de lo que ya guarda el asistente.
+// Para agregar una sección: 1) su nombre en `Seccion` y su texto en mensaje.ts, 2) sus cifras en `cifras`, 3) su casilla en
+// SECCIONES de apps/web/src/components/informe-telegram.tsx. La base acepta cualquier nombre: no hace falta migración.
 // La clave del bot vive en el Vault. Va dentro de la dirección de la API de Telegram, así que ningún error de red se
 // devuelve ni se registra tal cual (ver `telegram`).
 
-import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, type Datos, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
+import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { hablar } from './voz.ts';
 
@@ -68,8 +70,14 @@ class Mcp {
     await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'informe-telegram', version: '1' } });
     await this.rpc('notifications/initialized', undefined, true).catch(() => {});
   }
-  // `clave` es la cifra que no puede faltar: sin ella no se informa un cero que no es cierto.
-  async bloque(bloque: string, clave: string, desde: string, hasta: string): Promise<D> {
+  // `clave` es la cifra que no puede faltar: sin ella no se informa un cero que no es cierto. Varias secciones usan el mismo bloque: se pide una vez.
+  private pedidos = new Map<string, Promise<D>>();
+  bloque(bloque: string, clave: string, desde: string, hasta: string): Promise<D> {
+    const id = [bloque, clave, desde, hasta].join('|');
+    if (!this.pedidos.has(id)) this.pedidos.set(id, this.pedir(bloque, clave, desde, hasta));
+    return this.pedidos.get(id)!;
+  }
+  private async pedir(bloque: string, clave: string, desde: string, hasta: string): Promise<D> {
     const r = await this.rpc('tools/call', { name: 'indicadores', arguments: { bloque, desde, hasta } });
     const t = r?.result?.content?.[0]?.text;
     if (r?.result?.isError || !t) throw new Error(`Effi no dio ${bloque}: ${String(t ?? r?.error?.message ?? '').slice(0, 150)}`);
@@ -96,6 +104,25 @@ async function logistica(mcp: Mcp, dia: string): Promise<Entrada['logistica']> {
     sin_despachar: estado(1), en_camino: estado(2) + estado(8), novedades: estado(3), en_oficina: estado(9),
   };
 }
+async function proveedores(mcp: Mcp, dia: string, pasado: { desde: string; hasta: string }): Promise<Entrada['proveedores']> {
+  const hoy = await mcp.bloque('compras', 'compras', dia, dia), mes = await mcp.bloque('compras', 'compras', inicioMes(dia), dia);
+  const antes = await mcp.bloque('compras', 'compras', pasado.desde, pasado.hasta).catch(() => null);
+  return {
+    compras_dia: hoy.kpis.compras, documentos_dia: hoy.kpis.documentos ?? 0, compras_mes: mes.kpis.compras, compras_antes: antes?.kpis.compras ?? null,
+    top: barras(mes.graficos?.proveedores),
+  };
+}
+// Saldos de hoy (no del día del informe): es lo que hay que cobrar y pagar ahora.
+async function cartera(mcp: Mcp, hoy: string): Promise<Entrada['cartera']> {
+  const lado = async (k: 'cxc' | 'cxp', serie: string, quienes: string): Promise<[Deuda | null, D]> => {
+    const d = await mcp.bloque('cartera', 'cxp_total', inicioMes(hoy), hoy).catch(() => mcp.bloque('cartera', 'cxc_total', inicioMes(hoy), hoy));
+    if (typeof d.kpis[`${k}_total`] !== 'number') return [null, d];
+    const edades = d.graficos?.antiguedad?.series?.find((s: D) => s.nombre === serie)?.datos ?? [];
+    return [{ total: d.kpis[`${k}_total`], vencido: d.kpis[`${k}_vencida`] ?? 0, mas_90: Number(edades[4] ?? 0), quienes: barras(d.graficos?.[quienes]) }, d];
+  };
+  const [cobrar] = await lado('cxc', 'Por cobrar', 'deudores'), [pagar, d] = await lado('cxp', 'Por pagar', 'acreedores');
+  return { cobrar, pagar, vence_semana: Number(d.graficos?.flujo_esperado?.series?.find((s: D) => s.nombre === 'Por pagar')?.datos?.[0] ?? 0) };
+}
 async function contabilidad(mcp: Mcp, dia: string, pasado: { desde: string; hasta: string }): Promise<Entrada['contabilidad']> {
   const caja = await mcp.bloque('tesoreria', 'ingresos', dia, dia), compras = await mcp.bloque('compras', 'compras', inicioMes(dia), dia);
   const antes = await mcp.bloque('compras', 'compras', pasado.desde, pasado.hasta).catch(() => null);
@@ -117,17 +144,19 @@ async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]
   // Las comparaciones son un extra: si Effi no las da, el informe sale sin ellas.
   const semanaPasada = await mcp.ventas(sumarDias(dia, -7), sumarDias(dia, -7)).catch(() => null);
   const mesPasado = await mcp.ventas(pasado.desde, pasado.hasta).catch(() => null);
-  const extra = <T>(s: Seccion, f: () => Promise<T>) => secciones.includes(s) ? f().catch((e) => { console.error(s, c.slug, texto(e)); return null; }) : Promise.resolve(null);
+  const extra = <T>(s: Seccion, f: () => Promise<T>, o: Seccion = s): Promise<T | null | undefined> =>
+    secciones.includes(s) || secciones.includes(o) ? f().catch((e) => { console.error(s, c.slug, texto(e)); return null; }) : Promise.resolve(undefined);
   const envios = await extra('logistica', () => logistica(mcp, dia));
   const cuentas = await extra('contabilidad', () => contabilidad(mcp, dia, pasado));
+  const compras = await extra('proveedores', () => proveedores(mcp, dia, pasado));
+  const deudas = await extra('cartera', () => cartera(mcp, hoy), 'proveedores');
+  const top = await extra('ventas', () => rpc('tg_mas_vendidos', { p_cuenta: c.slug, p_dia: dia }) as Promise<NonNullable<Entrada['mas_vendidos']>>);
   const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
-  const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=in.(cartera,alertas)&select=bloque,datos`);
-  const cartera = bloques.find((b) => b.bloque === 'cartera')?.datos, alertas = bloques.find((b) => b.bloque === 'alertas')?.datos;
-  const porPagar = (cartera?.flujo_esperado?.series ?? []).find((s: D) => s.nombre === 'Por pagar');
+  const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`);
   return {
     empresa: c.nombre, dia, moneda: c.divisa || 'COP', parcial: dia === hoy, ventasDia, semanaPasada, mes, mesPasado, datos,
-    cartera: cartera ? { cxc_vencida: cartera.kpis?.cxc_vencida, cxp_vencida: cartera.kpis?.cxp_vencida, paga_semana: porPagar?.datos?.[0] } : null,
-    alertas: alertas?.alertas ?? [], logistica: envios, contabilidad: cuentas,
+    alertas: bloques[0]?.datos?.alertas ?? [], mas_vendidos: top ?? undefined,
+    logistica: envios, contabilidad: cuentas, proveedores: compras, cartera: deudas,
   };
 }
 
@@ -160,8 +189,10 @@ async function mandar(clave: string, chat: number, metodo: string, cuerpo: (chat
     return { r, chat: await migrar(chat, nuevo).then(() => nuevo, (x) => { console.error('migrar', texto(x)); return chat; }) };
   }
 }
-const enviar = async (clave: string, chat: number, text: string) =>
-  (await mandar(clave, chat, 'sendMessage', (chat_id) => ({ chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }))).chat;
+async function enviar(clave: string, chat: number, informe: string) {
+  for (const text of trocear(informe)) ({ chat } = await mandar(clave, chat, 'sendMessage', (chat_id) => ({ chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } })));
+  return chat;
+}
 
 // Saludo de voz. Nunca detiene el informe: devuelve null si salió (o está apagada) o el motivo si no se pudo.
 async function saludar(clave: string, chat: number): Promise<string | null> {
@@ -279,7 +310,7 @@ Deno.serve(async (req) => {
       const key = (await llaves()).find((k) => k.slug === b.cuenta)?.api_key;
       if (!c || !key) return json(400, { ok: false, mensaje: 'Esa empresa no está conectada o está pausada.' });
       const [ajustes] = await sb('tg_ajustes?select=hora');
-      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['logistica', 'contabilidad'])) });
+      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['ventas', 'logistica', 'contabilidad', 'proveedores', 'cartera'])) });
       const clave = await rpc('tg_clave', {});
       const grupo = /^-?\d+$/.test(String(b.grupo)) ? String(b.grupo) : '0';
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);

@@ -1,6 +1,6 @@
 // Arma el texto del informe diario (HTML de Telegram). Sin red ni base: solo cifras → texto, para poder probarlo.
 
-export type Kpis = { ventas?: number; documentos?: number; ticket_promedio?: number };
+export type Kpis = { ventas?: number; documentos?: number; ticket_promedio?: number; descuentos?: number; devoluciones?: number };
 export type Ventas = { kpis: Kpis; sucursales: { id: number; nombre: string; valor: number }[] };
 export type Datos = {
   metas: { meta: number; sucursal: number | null; nombre: string | null; vendido: number | null }[];
@@ -9,16 +9,20 @@ export type Datos = {
   por_agotarse: { n: number; top: { nombre: string; stock: number; dias: number }[] };
   quietos: { n: number; valor: number } | null;
 };
-export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'cartera';
+export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera';
+export type Fila = { nombre: string; valor: number };
+export type Deuda = { total: number; vencido: number; mas_90: number; quienes: Fila[] };
 export type Entrada = {
   secciones?: Seccion[];        // lo que recibe el grupo; sin esto, todo
   empresa: string; dia: string; moneda: string;
   parcial: boolean;             // true = el día aún no termina (informe de la noche)
   ventasDia: Ventas; semanaPasada: Ventas | null; mes: Ventas; mesPasado: Ventas | null;
   datos: Datos;
-  cartera: { cxc_vencida?: number; cxp_vencida?: number; paga_semana?: number } | null;
   alertas: { titulo: string; cantidad: number }[];
+  mas_vendidos?: { nombre: string; unidades: number; total: number }[];
   // null = se pidió y Effi no la dio
+  cartera?: { cobrar: Deuda | null; pagar: Deuda | null; vence_semana: number } | null; // cobrar o pagar en null: el usuario de Effi no tiene ese permiso
+  proveedores?: { compras_dia: number; documentos_dia: number; compras_mes: number; compras_antes: number | null; top: Fila[] } | null;
   logistica?: {
     guias_dia: number; flete_dia: number; guias_30: number; con_estado: number; pct_entregadas: number; pct_devueltas: number; dias_entrega: number | null;
     sin_despachar: number; en_camino: number; novedades: number; en_oficina: number;
@@ -29,7 +33,7 @@ export type Entrada = {
 
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-export const LIMITE = 4096; // máximo de Telegram por mensaje
+const LIMITE = 4096; // máximo de Telegram por mensaje
 
 const fecha = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -50,6 +54,7 @@ const EN_LINEA = /internet|en l[ií]nea|online|virtual|e-?commerce|\bweb\b/i;
 
 // Plata que solo cambia de caja: en Effi se registra como egreso, pero no es un gasto.
 const INTERNO = /recogida|cierre|traslado|consignaci/i;
+const GENERICO = /consumidor final/i; // no es un cliente ni un proveedor al que se pueda llamar
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const corto = (s: string, n = 45) => esc(s.trim().length > n ? `${s.trim().slice(0, n - 1).trimEnd()}…` : s.trim());
@@ -78,6 +83,10 @@ export function armarMensaje(e: Entrada): string {
   const antes = e.semanaPasada?.kpis.ventas ?? 0, c = cambio(v, antes);
   if (c) l.push(`${c} el ${semana} pasado (${plata(antes)}${e.parcial ? ', día completo' : ''})`);
   if (e.ventasDia.sucursales.length > 1) for (const s of e.ventasDia.sucursales.slice(0, 6)) l.push(`• ${corto(s.nombre)}: ${plata(s.valor)}`);
+  // Con un solo artículo genérico (empresas que no llevan inventario en Effi) la lista no dice nada.
+  if ((e.mas_vendidos?.length ?? 0) > 1) l.push('Lo más vendido:', ...e.mas_vendidos!.map((x) => `• ${corto(x.nombre, 40)}: ${num(x.unidades)} und · ${plata(x.total)}`));
+  const { descuentos: desc = 0, devoluciones: dev = 0 } = e.ventasDia.kpis;
+  if (desc > 0 || dev > 0) l.push([...(desc > 0 ? [`Descuentos: ${plata(desc)}`] : []), ...(dev > 0 ? [`Devoluciones: ${plata(dev)}`] : [])].join(' · '));
   if (va('ventas')) partes.push(l.join('\n'));
 
   // Mes
@@ -136,24 +145,51 @@ export function armarMensaje(e: Entrada): string {
     const k = e.contabilidad, cc = cambio(k.compras_mes, k.compras_antes ?? 0);
     const gastos = k.egresos.filter((g) => g.valor > 0 && !INTERNO.test(g.nombre)).sort((a, b) => b.valor - a.valor).slice(0, 4);
     partes.push([`🧮 <b>Contabilidad</b>`, `Entró a cajas y bancos: ${plata(k.entro)}`, `Salió: ${plata(k.salio)} (incluye recogidas y cierres de caja)`,
-      `Compras del 1 al ${nDia}: ${plata(k.compras_mes)}`, ...(cc ? [`${cc} los mismos días del mes pasado (${plata(k.compras_antes!)})`] : []),
+      ...(va('proveedores') && e.proveedores ? [] : [`Compras del 1 al ${nDia}: ${plata(k.compras_mes)}`, ...(cc ? [`${cc} los mismos días del mes pasado (${plata(k.compras_antes!)})`] : [])]),
       ...(gastos.length ? [`Lo que más se pagó en ${mes}:`, ...gastos.map((g) => `• ${corto(g.nombre)}: ${plata(g.valor)}`)] : [])].join('\n'));
   }
 
+  // Proveedores y cartera. Lo que se les debe a los proveedores sale una sola vez aunque el grupo reciba las dos.
+  const lista = (f: Fila[]) => f.filter((x) => x.valor > 0 && !GENERICO.test(x.nombre)).slice(0, 3).map((x) => `• ${corto(x.nombre)}: ${plata(x.valor)}`);
+  const deuda = (titulo: string, x: Deuda, quien: string) => {
+    const q = lista(x.quienes), vieja = x.mas_90 > 0 ? `, y de eso ${plata(x.mas_90)} hace más de 90 días` : '';
+    return [`${titulo}: ${plata(x.total)}`, ...(x.vencido > 0 ? [`Ya vencido: ${plata(x.vencido)}${vieja}`] : []), ...(q.length ? [quien, ...q] : [])];
+  };
+  const porPagar = e.cartera?.pagar ? [...deuda('Les debes', e.cartera.pagar, 'A quién más le debes:'), ...(e.cartera.vence_semana > 0 ? [`📤 Esta semana vencen ${plata(e.cartera.vence_semana)}`] : [])] : [];
+  if (va('proveedores') && e.proveedores !== undefined) {
+    const p = e.proveedores, x = ['🏭 <b>Proveedores</b>'];
+    if (p) {
+      const cp = cambio(p.compras_mes, p.compras_antes ?? 0), top = lista(p.top);
+      x.push(p.compras_dia > 0 ? `Compras del día: ${plata(p.compras_dia)} (${num(p.documentos_dia)} ${p.documentos_dia === 1 ? 'documento' : 'documentos'})` : 'Ese día no se registraron compras',
+        `Compras del 1 al ${nDia}: ${plata(p.compras_mes)}`, ...(cp ? [`${cp} los mismos días del mes pasado (${plata(p.compras_antes!)})`] : []),
+        ...(top.length ? [`A quién más le compraste en ${mes}:`, ...top] : []));
+    } else x.push('Effi no entregó las compras hoy.');
+    partes.push([...x, ...porPagar].join('\n'));
+  }
+  if (va('cartera') && e.cartera !== undefined) {
+    const x = !e.cartera ? ['Effi no entregó estas cifras hoy.'] : [...(e.cartera.cobrar ? deuda('Te deben', e.cartera.cobrar, 'Quién más te debe:') : []), ...(va('proveedores') && e.proveedores !== undefined ? [] : porPagar.map((t, i) => (i ? t : t.replace('Les debes', 'Debes a proveedores'))))];
+    if (x.length) partes.push(['💳 <b>Cartera</b>', ...x].join('\n'));
+  }
+
   // Oportunidades
-  const o: string[] = [], d = e.datos, car = va('cartera');
+  const o: string[] = [], d = e.datos;
   if (va('agotados') && d.agotados.n) o.push(`🛒 <b>${num(d.agotados.n)} agotados que sí se venden.</b> Pide primero: ${d.agotados.top.map((x) => corto(x.nombre, 40)).join('; ')}`);
   if (va('agotados') && d.por_agotarse.n) o.push(`⏳ <b>${num(d.por_agotarse.n)} se acaban en 7 días o menos.</b> Por ejemplo: ${d.por_agotarse.top.map((x) => `${corto(x.nombre, 40)} (quedan ${num(x.stock)})`).join('; ')}`);
   if (va('quietos') && d.quietos?.n) o.push(`🐢 <b>${num(d.quietos.n)} productos sin ventas en 90 días</b>${d.quietos.valor > 0 ? `, con ${plata(d.quietos.valor)} quietos` : ''}. Sirven para una promoción`);
-  if (car && e.cartera?.cxc_vencida) o.push(`📥 <b>Te deben ${plata(e.cartera.cxc_vencida)} ya vencidos.</b> Hay que cobrar`);
-  if (car && e.cartera?.paga_semana) o.push(`📤 <b>Esta semana vencen ${plata(e.cartera.paga_semana)}</b> a proveedores`);
-  if (car && e.cartera?.cxp_vencida) o.push(`🧾 Pagos vencidos a proveedores: ${plata(e.cartera.cxp_vencida)}`);
-  if (car) for (const a of e.alertas.slice(0, 4)) o.push(`⚠️ ${corto(a.titulo, 60)}: ${num(a.cantidad)}`);
+  if (va('cartera')) for (const a of e.alertas.slice(0, 4)) o.push(`⚠️ ${corto(a.titulo, 60)}: ${num(a.cantidad)}`);
   if (o.length) partes.push(`💡 <b>Para mejorar</b>\n${o.join('\n')}`);
 
   if (partes.length === 1) partes.push('Hoy no hay novedades en lo que recibe este grupo.');
 
-  // Si no cabe, se quitan secciones enteras desde el final (cortar a la mitad rompería las etiquetas).
-  while (partes.length > 1 && partes.join('\n\n').length > LIMITE) partes.pop();
   return partes.join('\n\n');
+}
+
+// Un informe largo sale en varios mensajes. Se corta entre secciones (o entre líneas si una sola no cabe): ninguna etiqueta pasa de una línea a otra.
+export function trocear(texto: string, limite = LIMITE): string[] {
+  const juntar = (piezas: string[], sep: string) => piezas.reduce<string[]>((r, p) => {
+    const ultimo = r[r.length - 1];
+    if (ultimo !== undefined && ultimo.length + sep.length + p.length <= limite) r[r.length - 1] = ultimo + sep + p; else r.push(p);
+    return r;
+  }, []);
+  return juntar(texto.split('\n\n').flatMap((s) => (s.length > limite ? juntar(s.split('\n'), '\n') : [s])), '\n\n');
 }

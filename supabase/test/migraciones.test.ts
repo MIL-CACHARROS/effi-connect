@@ -1079,7 +1079,7 @@ describe('migraciones de Supabase', () => {
     await db.exec(`insert into public.tg_grupos (chat_id, titulo) values (-5, 'Informe'), (-6, 'Bodega')`);
     await expect(horario(true, 7)).rejects.toThrow(/grupo/);
     await expect(destino('-99')).rejects.toThrow(/Buscar grupos/);
-    await expect(destino('-5', ['claves'])).rejects.toThrow(/check/);
+    await expect(destino('-5', ['Clave <b>'])).rejects.toThrow(/check/);
     await destino('-5', ['ventas', 'cartera']);
     await destino('-6', ['logistica', 'contabilidad']);
     await destino('-6', ['agotados', 'enlinea']);
@@ -1100,7 +1100,7 @@ describe('migraciones de Supabase', () => {
     expect(await reclamar()).toBe(true);
     await db.exec(`update public.tg_envios set ok = true, intento_en = now() - interval '1 hour'`);
     expect(await reclamar()).toBe(false);
-    for (const f of ['tg_clave()', 'tg_reclamar(bigint, text, date)', 'tg_datos(text, date)', 'tg_enviar_programado()']) {
+    for (const f of ['tg_clave()', 'tg_reclamar(bigint, text, date)', 'tg_datos(text, date)', 'tg_mas_vendidos(text, date)', 'tg_enviar_programado()']) {
       const r = await db.query<{ a: boolean; b: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a, has_function_privilege('anon', 'public.${f}', 'execute') b`);
       expect(r.rows[0]).toEqual({ a: false, b: false });
     }
@@ -1153,6 +1153,9 @@ describe('migraciones de Supabase', () => {
     const d = await datos();
     expect(d.metas).toEqual([{ meta: 900, sucursal: null, nombre: null, vendido: null }, { meta: 500, sucursal: null, nombre: 'NAVIDAD', vendido: 140 }]);
     expect(d.categorias).toEqual(expect.arrayContaining([{ nombre: 'NAVIDAD', ahora: 100, antes: 40 }, { nombre: 'HOGAR', ahora: 0, antes: 30 }]));
+    const top = async (dd: string) => (await db.query<{ t: any }>(`select public.tg_mas_vendidos('TGD_CO', $1) t`, [dd])).rows[0]!.t;
+    expect(await top('2026-12-13')).toEqual([{ nombre: 'Luces', unidades: 1, total: 40 }, { nombre: 'Vaso', unidades: 1, total: 30 }]);
+    expect(await top('2026-12-01')).toEqual([]);
     expect(d.agotados).toEqual({ n: 1, top: [{ nombre: 'Luces', u30: 30 }] }); // lo que ya viene en compras no cuenta
     expect(d.por_agotarse).toEqual({ n: 1, top: [{ nombre: 'Vaso', stock: 10, dias: 5 }] });
     expect(d.quietos).toEqual({ n: 1, valor: 50 });
