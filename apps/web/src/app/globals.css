@@ -399,3 +399,9 @@ html[data-quieto] .neo-fondo::after { display: none; }
 .mu-meteor i { pointer-events: none; position: absolute; top: 50%; z-index: -1; height: 1px; width: 70px; transform: translateY(-50%); background: linear-gradient(to right, #c7d2fe, transparent); filter: none; opacity: 1; border-radius: 0; animation: none; }
 @keyframes mu-meteor { 0% { transform: rotate(var(--angle)) translateX(0); opacity: 1; } 70% { opacity: 1; } 100% { transform: rotate(var(--angle)) translateX(-500px); opacity: 0; } }
 html[data-quieto] .neo .solo-neo { display: none; }
+
+/* iPhone acerca la página sola al tocar un campo con letra de menos de 16px, y todo queda cortado por la derecha.
+   Va fuera de las capas de Tailwind para ganarle a text-sm / text-xs. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+}
