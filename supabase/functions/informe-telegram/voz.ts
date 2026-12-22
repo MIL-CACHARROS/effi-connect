@@ -2,11 +2,15 @@
 // A Gemini solo le llega la frase del saludo; las cifras del informe nunca pasan por aquí.
 import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 
-const API = 'https://generativelanguage.googleapis.com/v1beta/models';
-const VOZ = 'Sulafat'; // cálida
-// Cómo se dice la frase. En los modelos 3.8 va aparte del texto (dentro del texto, la leerían en voz alta).
-const ESTILO = 'Warm, close and spontaneous, like a real person from Medellín, Colombia sending a quick voice note to a coworker they appreciate. '
-  + 'Natural Colombian Spanish accent, relaxed conversational rhythm with varied intonation and a slight smile. Not an announcer, not reading.';
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+// Voz propia: Google pide poner el acento al crear la voz y dejar en el estilo solo el tono de la frase.
+const DISENO = 'A friendly professional woman in her mid 30s from Medellín, Colombia, with an authentic, clearly recognizable paisa (Antioquia) accent and its gentle sing-song melody. '
+  + 'Warm, courteous and well-spoken, with a soft natural timbre, like a trusted colleague leaving a voice note.';
+const TONO = 'warm, courteous and conversational, unhurried';
+// Reserva, si la voz propia no está disponible: una voz de catálogo con el acento pedido en el estilo.
+const RESERVA = 'Sulafat';
+const ESTILO = 'Warm, courteous and spontaneous, like a professional woman from Medellín, Colombia leaving a voice note for a colleague she respects. '
+  + 'Paisa accent with its gentle sing-song melody. Not an announcer, not reading.';
 // Se prueba en orden, primero el más expresivo: Google cambia modelos y cupos seguido.
 const MODELOS = (Deno.env.get('GEMINI_VOZ_MODELO') ?? 'gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts')
   .split(',').map((m) => m.trim()).filter(Boolean);
@@ -38,27 +42,60 @@ export function mp3(rate: number, pcm: Int16Array): Blob {
   return new Blob(partes, { type: 'audio/mpeg' });
 }
 
-export async function hablar(llave: string, frase: string): Promise<{ audio: Blob; segundos: number }> {
+// Crea la voz una sola vez; quien llama guarda el id que devuelve.
+export async function crearVoz(llave: string): Promise<string> {
   let error = 'sin respuesta';
-  for (const modelo of MODELOS) {
-    const nuevo = parseFloat(modelo.slice(7)) >= 3.8;
+  for (const language_code of ['es-CO', 'es-US']) { // la documentación no dice si acepta es-CO
+    const res = await fetch(`${API}/voices`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ store: true, voice: { model: 'gemini-3.8-flash-tts', type: 'prompted', display_name: 'Informe paisa formal', gender: 'female', language_code, prompted: { input: DISENO } } }),
+    });
+    const j = await res.json().catch(() => null);
+    const id = j?.id ?? j?.voice?.id;
+    if (res.ok && typeof id === 'string' && id) return id;
+    error = String(j?.error?.message ?? `HTTP ${res.status}`).slice(0, 120);
+    if (res.status !== 400) break;
+  }
+  throw new Error(error);
+}
+
+export type Hablado = { audio: Blob; segundos: number; propia: boolean; perdida: boolean; error: string };
+
+// propia: salió con la voz creada. perdida: Google ya no la tiene y hay que crearla de nuevo.
+export async function hablar(llave: string, frase: string, vozId: string | null): Promise<Hablado> {
+  const esNuevo = (m: string) => parseFloat(m.slice(7)) >= 3.8;
+  const intentos = [
+    ...(vozId ? MODELOS.filter(esNuevo).map((modelo) => ({ modelo, voz: vozId, estilo: TONO })) : []),
+    ...MODELOS.map((modelo) => ({ modelo, voz: RESERVA, estilo: ESTILO })),
+  ];
+  const limite = Date.now() + 70_000;
+  let error = 'sin respuesta', perdida = false;
+  for (const { modelo, voz, estilo } of intentos) {
+    const queda = limite - Date.now();
+    if (queda < 3_000) break;
+    if (perdida && voz === vozId) continue;
     try {
-      const res = await fetch(`${API}/${modelo}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(20_000),
+      const res = await fetch(`${API}/models/${modelo}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(Math.min(20_000, queda)),
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [nuevo ? { text: frase, speechMetadata: { style: ESTILO } } : { text: `Di en español de Colombia, con voz cálida y natural, como una nota de voz a un compañero: ${frase}` }] }],
+          contents: [{ role: 'user', parts: [esNuevo(modelo) ? { text: frase, speechMetadata: { style: estilo } } : { text: `Di con acento paisa de Medellín, Colombia, con voz cálida, natural y trato formal, como una nota de voz a un colega: ${frase}` }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
-            speechConfig: { voiceConfig: nuevo ? { voice: VOZ } : { prebuiltVoiceConfig: { voiceName: VOZ } } },
+            speechConfig: { voiceConfig: esNuevo(modelo) ? { voice: voz } : { prebuiltVoiceConfig: { voiceName: voz } } },
           },
         }),
       });
       const j = await res.json().catch(() => null);
       const audio = j?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data)?.inlineData;
-      if (!res.ok || !audio) { error = `${modelo}: ${String(j?.error?.message ?? `HTTP ${res.status}`).slice(0, 120)}`; console.error('voz', error); continue; }
+      if (!res.ok || !audio) {
+        error = `${modelo}: ${String(j?.error?.message ?? `HTTP ${res.status}`).slice(0, 120)}`; console.error('voz', error);
+        // Un 404 también puede ser del modelo: solo cuenta si habla de la voz.
+        if (voz === vozId && res.status === 404 && /voice/i.test(error)) perdida = true;
+        continue;
+      }
       const { rate, pcm } = muestras(Uint8Array.from(atob(audio.data), (c) => c.charCodeAt(0)), String(audio.mimeType ?? ''));
       if (pcm.length < rate / 2) { error = `${modelo}: audio vacío`; continue; }
-      return { audio: mp3(rate, pcm), segundos: Math.round(pcm.length / rate) };
+      return { audio: mp3(rate, pcm), segundos: Math.round(pcm.length / rate), propia: voz === vozId, perdida, error };
     } catch (e) { error = `${modelo}: ${(e as Error).name}`; console.error('voz', error); }
   }
   throw new Error(`Google no hizo la nota de voz (${error})`);
