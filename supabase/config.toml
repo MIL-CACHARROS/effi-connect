@@ -43,6 +43,10 @@ verify_jwt = false
 [functions.informe-telegram]
 verify_jwt = false
 
+# lucid-bot valida ella misma la clave del conector.
+[functions.lucid-bot]
+verify_jwt = false
+
 [functions.meta-gasto]
 verify_jwt = false
 

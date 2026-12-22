@@ -718,7 +718,7 @@ describe('migraciones de Supabase', () => {
       const r = await db.query<{ sin: number }>(`
         select count(*)::int sin from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'public' and c.relkind = 'r' and not has_table_privilege('authenticated', c.oid, 'select')
-          and c.relname not in ('effi_webhook_pendientes', 'app_ajustes')`); // esas tablas son solo del servidor, a propósito
+          and c.relname not in ('conector_claves', 'effi_webhook_pendientes', 'app_ajustes')`); // esas tablas son solo del servidor, a propósito
       expect(r.rows[0]!.sin).toBe(0);
     });
     it('las vistas materializadas internas siguen cerradas para la API', async () => {
@@ -944,6 +944,36 @@ describe('migraciones de Supabase', () => {
     if (llaves) { expect(llaves.gemini).toBe(LLAVE); expect(llaves.effi_compras).toBe(true); }
     await como(dueno, () => db.query(`select public.app_config_guardar_llave_compras($1, '')`, [cuenta]));
     expect((await db.query(`select 1 from vault.secrets where name = $1`, [`effi_api_key_compras_${cuenta}`])).rows).toHaveLength(0);
+  });
+  it('conector de Lucid Bot: llave y clave solo del dueño, y solo entra quien trae la clave vigente', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'sin@example.com') on conflict (id) do nothing", [dueno, otro]);
+    const LLAVE = 'llave-lucid-de-prueba-0123456789';
+    const crear = async () => (await como(dueno, () => db.query<{ c: string }>(`select public.app_config_lucid_crear_clave() c`))).rows[0]!.c;
+    const entrar = async (c: string) => (await db.query<{ api_key: string | null }>(`select * from public.lucid_bot_entrar($1)`, [c])).rows;
+    const estado = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_config_lucid_estado() d`)).then((r) => r.rows[0]!.d);
+    await expect(como(otro, () => db.query(`select public.app_config_guardar_lucid_bot($1)`, [LLAVE]))).rejects.toThrow(/Solo el dueño/);
+    await expect(como(otro, () => db.query(`select public.app_config_lucid_crear_clave()`))).rejects.toThrow(/Solo el dueño/);
+    await expect(como(dueno, () => db.query(`select public.app_config_guardar_lucid_bot('con espacios dentro')`))).rejects.toThrow(/incompleta/);
+    expect(await estado(otro)).toBeNull();
+    expect(await entrar('')).toHaveLength(0);
+    const una = await crear();
+    expect(una).toMatch(/^mc_[0-9a-f]{64}$/);
+    expect(await entrar(una)).toEqual([{ api_key: null }]);
+    await como(dueno, () => db.query(`select public.app_config_guardar_lucid_bot($1)`, [LLAVE]));
+    expect(await entrar(una)).toEqual([{ api_key: LLAVE }]);
+    const e = await estado(dueno);
+    expect(e).toMatchObject({ llave: true });
+    expect(e.clave_usada_en).toBeTruthy();
+    expect(JSON.stringify(e)).not.toContain(LLAVE);
+    const dos = await crear();
+    expect(await entrar(una)).toHaveLength(0);
+    expect(await entrar(dos)).toEqual([{ api_key: LLAVE }]);
+    await expect(como(dueno, () => db.query(`select * from public.conector_claves`))).rejects.toThrow(/permission denied/);
+    await expect(como(dueno, () => db.query(`select * from public.lucid_bot_entrar($1)`, [dos]))).rejects.toThrow(/permission denied/);
+    await como(dueno, () => db.query(`select public.app_config_guardar_lucid_bot('')`));
+    expect(await entrar(dos)).toEqual([{ api_key: null }]);
   });
   it('inventario: agotados, reposición y categorías solo para quien tiene el módulo; las ventas las escribe el servidor', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
