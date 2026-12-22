@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITE, armarMensaje, diaDelInforme, mismosDiasMesPasado, type Entrada } from '../functions/informe-telegram/mensaje.ts';
+import { armarMensaje, diaDelInforme, mismosDiasMesPasado, trocear, type Entrada } from '../functions/informe-telegram/mensaje.ts';
 
 const base = (): Entrada => ({
   empresa: 'Tienda <Demo> & Cía', dia: '2026-12-20', moneda: 'COP', parcial: false,
@@ -15,7 +15,7 @@ const base = (): Entrada => ({
     categorias: [{ nombre: 'NAVIDAD', ahora: 500, antes: 100 }, { nombre: 'HOGAR', ahora: 50, antes: 90 }],
     agotados: { n: 2, top: [{ nombre: 'Vaso', u30: 30 }] }, por_agotarse: { n: 1, top: [{ nombre: 'Plato', stock: 3, dias: 2 }] }, quietos: { n: 4, valor: 80_000 },
   },
-  cartera: { cxc_vencida: 700_000, cxp_vencida: 0, paga_semana: 200_000 }, alertas: [{ titulo: 'Cajas abiertas', cantidad: 7 }],
+  cartera: { cobrar: { total: 900_000, vencido: 700_000, mas_90: 100_000, quienes: [{ nombre: 'CONSUMIDOR FINAL', valor: 5 }, { nombre: 'Cliente Uno', valor: 4 }] }, pagar: { total: 800_000, vencido: 0, mas_90: 0, quienes: [{ nombre: 'Proveedor Uno', valor: 600_000 }] }, vence_semana: 200_000 }, alertas: [{ titulo: 'Cajas abiertas', cantidad: 7 }],
 });
 
 describe('informe de Telegram', () => {
@@ -41,13 +41,13 @@ describe('informe de Telegram', () => {
     expect(t).toContain('🔼 Subió: NAVIDAD (+$ 400)');
     expect(t).toContain('🔻 Bajó: HOGAR (−$ 40)');
     expect(t).toContain('2 agotados que sí se venden');
-    expect(t).toContain('Te deben $ 700.000');
-    expect(t).not.toContain('Pagos vencidos');
+    expect(t).toContain('Te deben: $ 900.000\nYa vencido: $ 700.000, y de eso $ 100.000 hace más de 90 días\nQuién más te debe:\n• Cliente Uno: $ 4\nDebes a proveedores: $ 800.000\nA quién más le debes:');
+    expect(t).toContain('Esta semana vencen $ 200.000');
     expect(t).toContain('Cajas abiertas: 7');
   });
   it('con el día a medias lo dice y no compara categorías; sin datos extra no inventa', () => {
     const e = base();
-    e.parcial = true; e.semanaPasada = null; e.mesPasado = null; e.cartera = null; e.alertas = [];
+    e.parcial = true; e.semanaPasada = null; e.mesPasado = null; e.cartera = undefined; e.alertas = [];
     e.datos = { metas: [], categorias: e.datos.categorias, agotados: { n: 0, top: [] }, por_agotarse: { n: 0, top: [] }, quietos: null };
     const t = armarMensaje(e);
     expect(t).toContain('(hasta ahora)');
@@ -63,6 +63,22 @@ describe('informe de Telegram', () => {
     expect(t).not.toMatch(/novedad:|Ventas|Contabilidad/);
     expect(armarMensaje({ ...base(), secciones: ['logistica'], logistica: { ...logistica, guias_30: 0 } })).not.toContain('Envíos');
     expect(armarMensaje({ ...base(), secciones: ['logistica'], logistica: null })).toContain('Effi no entregó estas cifras');
+  });
+  it('proveedores: compras y lo que se debe, sin repetirlo en cartera', () => {
+    const proveedores = { compras_dia: 0, documentos_dia: 0, compras_mes: 900, compras_antes: 1000, top: [{ nombre: 'Proveedor Dos', valor: 500 }] };
+    const t = armarMensaje({ ...base(), secciones: ['proveedores', 'cartera'], proveedores });
+    expect(t).toContain('Ese día no se registraron compras\nCompras del 1 al 20: $ 900\n🔻 10% menos');
+    expect(t).toContain('• Proveedor Dos: $ 500\nLes debes: $ 800.000');
+    expect(t).toContain('💳 <b>Cartera</b>\nTe deben');
+    expect(t.split('Proveedor Uno').length).toBe(2);
+    expect(armarMensaje({ ...base(), secciones: ['proveedores'], proveedores: null, cartera: null })).toContain('Effi no entregó las compras');
+  });
+  it('ventas: lo más vendido, descuentos y devoluciones', () => {
+    const e = base(); e.secciones = ['ventas']; e.ventasDia.kpis.descuentos = 50;
+    e.mas_vendidos = [{ nombre: 'Vaso', unidades: 3, total: 90 }, { nombre: 'Plato', unidades: 1, total: 10 }];
+    expect(armarMensaje(e)).toContain('Lo más vendido:\n• Vaso: 3 und · $ 90\n• Plato: 1 und · $ 10\nDescuentos: $ 50\n');
+    e.mas_vendidos = [{ nombre: 'GENÉRICO', unidades: 3, total: 90 }];
+    expect(armarMensaje(e)).not.toContain('Lo más vendido');
   });
   it('contabilidad: los movimientos entre cajas no se muestran como pagos', () => {
     const contabilidad = { entro: 1000, salio: 400, compras_mes: 900, compras_antes: 1000, egresos: [{ nombre: 'RECOGIDA DE DINERO', valor: 999 }, { nombre: 'CIERRE DE CAJA', valor: 500 }, { nombre: 'ARRIENDO', valor: 100 }, { nombre: 'NÓMINA', valor: 300 }] };
@@ -94,8 +110,14 @@ describe('informe de Telegram', () => {
     const e = base();
     e.empresa = '&'.repeat(700);
     e.datos.metas = Array.from({ length: 6 }, () => ({ meta: 10, sucursal: 1, nombre: '&'.repeat(90), vendido: 1 }));
-    const t = armarMensaje(e);
-    expect(t.length).toBeLessThanOrEqual(LIMITE);
-    expect(t.split('<b>').length).toBe(t.split('</b>').length);
+    const t = armarMensaje(e), m = trocear(t);
+    expect(m.length).toBeGreaterThan(1);
+    for (const x of m) {
+      expect(x.length).toBeLessThanOrEqual(4096);
+      expect(x.split('<b>').length).toBe(x.split('</b>').length);
+    }
+    expect(m.join('\n\n')).toBe(t); // no se pierde nada
+    expect(trocear('a\n\nb')).toEqual(['a\n\nb']);
+    expect(trocear('aaaa\nbbbb\n\ncc', 5)).toEqual(['aaaa', 'bbbb', 'cc']);
   });
 });
