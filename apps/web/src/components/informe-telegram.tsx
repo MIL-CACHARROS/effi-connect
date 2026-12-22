@@ -1,16 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Search, Send } from "lucide-react";
+import { Search, Send, User, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
 
-// 📨 Informe diario por Telegram (solo el dueño): clave del bot → qué recibe cada grupo → hora. La clave nunca se vuelve a mostrar.
+// 📨 Informe diario por Telegram (solo el dueño): clave del bot → qué recibe cada persona o grupo (y su nota de voz) → hora. La clave nunca se vuelve a mostrar.
 
 type Destino = { grupo: string; cuenta: string; secciones: string[]; ultimo: { fecha: string; ok: boolean; mensaje: string | null } | null };
+type Chat = { id: string; titulo: string; tipo: "grupo" | "persona"; voz: boolean; voz_texto: string };
 type Estado = {
-  clave: boolean; bot: string | null; activo: boolean; hora: number;
-  grupos: { id: string; titulo: string }[]; cuentas: { slug: string; nombre: string }[]; destinos: Destino[];
+  clave: boolean; gemini: boolean; bot: string | null; activo: boolean; hora: number;
+  grupos: Chat[]; cuentas: { slug: string; nombre: string }[]; destinos: Destino[];
 };
 const SECCIONES = [
   { id: "ventas", nombre: "Ventas" }, { id: "metas", nombre: "Metas" }, { id: "cambios", nombre: "Qué subió y bajó" },
@@ -25,7 +26,7 @@ const HORAS = [5, 6, 7, 8, 9, 10, 18, 19, 20, 21];
 const nombreHora = (h: number) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
 const cuenta = (h: number) => (h < 12 ? "las ventas del día anterior, completo" : "las ventas de ese mismo día, hasta esa hora");
 
-async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; nuevos?: number }> {
+async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; sin_voz?: string | null }> {
   try {
     const { data } = await createClient().auth.getSession();
     const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/informe-telegram`, {
@@ -53,9 +54,8 @@ export function InformeTelegram() {
     const r = await llamar({ accion: "buscar" });
     await cargar();
     setOcupado(null);
-    if (!r.ok) setAviso({ ok: false, texto: r.mensaje ?? "No se pudo buscar." });
-    else if (!r.nuevos) setAviso({ ok: false, texto: "No vi grupos nuevos. En Telegram, saca el bot del grupo, agrégalo otra vez y vuelve a pulsar «Buscar grupos»." });
-    else setAviso({ ok: true, texto: "Listo. Ahora marca qué recibe cada grupo." });
+    setAviso(r.ok ? { ok: true, texto: "Listo. Si falta alguien, que abra el bot y toque Iniciar. Si falta un grupo, saca el bot y agrégalo otra vez. Luego pulsa «Buscar»." }
+      : { ok: false, texto: r.mensaje ?? "No se pudo buscar." });
   }
   async function guardarClave(v: string) {
     const { error } = await createClient().rpc("app_config_guardar_telegram_clave", { p_key: v });
@@ -75,7 +75,7 @@ export function InformeTelegram() {
     const r = await llamar({ accion: "probar", cuenta: d.cuenta, grupo: d.grupo });
     await cargar(); // el grupo pudo cambiar de número en Telegram
     setOcupado(null);
-    setAviso(r.ok ? { ok: true, texto: `Enviado. Mira el grupo «${titulo}» en Telegram.` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
+    setAviso(r.ok ? { ok: !r.sin_voz, texto: r.sin_voz ? `El informe llegó a «${titulo}», pero sin nota de voz: ${r.sin_voz}` : `Enviado a «${titulo}». Míralo en Telegram.` } : { ok: false, texto: r.mensaje ?? "No se pudo enviar." });
   }
   const marcar = (grupo: string, cuenta: string, secciones: string[]) =>
     guardar("app_config_telegram_destino", { p_grupo: grupo, p_cuenta: cuenta, p_secciones: secciones }, "Guardado.");
@@ -83,7 +83,7 @@ export function InformeTelegram() {
   return (
     <section id="telegram" className="card p-4 sm:p-5 scroll-mt-24">
       <h2 className="font-display text-lg font-semibold flex items-center gap-2"><Send size={18} /> Informe diario por Telegram</h2>
-      <p className="text-xs text-muted mt-0.5">Cada día llega solo a tus grupos: ventas, metas, cambios y qué mejorar. Un mensaje por empresa.</p>
+      <p className="text-xs text-muted mt-0.5">Cada día llega solo a las personas y grupos que marques: ventas, metas, cambios y qué mejorar. Un mensaje por empresa.</p>
       {!estado ? !aviso && <p className="mt-3 text-sm text-muted">Revisando…</p> : (
         <div className="mt-4 space-y-5 text-sm">
           <Llave titulo="1. Clave del bot" guardada={estado.clave}
@@ -92,12 +92,15 @@ export function InformeTelegram() {
 
           {estado.clave && (
             <div className="space-y-2">
-              <p className="font-medium">2. Qué recibe cada grupo</p>
-              <p className="text-xs text-muted">El mismo bot sirve para todos los grupos: agrégalo a cada uno y pulsa «Buscar grupos». Todos los del grupo ven lo que marques.</p>
-              <button type="button" disabled={ocupado !== null} onClick={buscar} className={BOTON}><Search size={14} /> {ocupado === "buscar" ? "Buscando…" : "Buscar grupos"}</button>
+              <p className="font-medium">2. Quién lo recibe</p>
+              <p className="text-xs text-muted"><b>Una persona:</b> que abra {estado.bot ? <a className="underline" href={`https://t.me/${estado.bot}`} target="_blank" rel="noreferrer">t.me/{estado.bot}</a> : "tu bot"} y toque Iniciar. <b>Un grupo:</b> agrega el bot al grupo. Después pulsa «Buscar». Nadie recibe nada hasta que lo marques.</p>
+              <button type="button" disabled={ocupado !== null} onClick={buscar} className={BOTON}><Search size={14} /> {ocupado === "buscar" ? "Buscando…" : "Buscar"}</button>
               {estado.grupos.map((g) => (
                 <div key={g.id} className="rounded-xl border border-line p-3 space-y-3">
-                  <p className="font-semibold">{g.titulo}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex min-w-0 items-center gap-1.5 font-semibold">{g.tipo === "persona" ? <User size={15} className="shrink-0" /> : <Users size={15} className="shrink-0" />}<span className="truncate">{g.titulo}</span></p>
+                    <button type="button" disabled={ocupado !== null} onClick={() => guardar("app_config_telegram_quitar", { p_grupo: g.id }, `«${g.titulo}» ya no está en la lista.`)} className={BOTON}>Quitar</button>
+                  </div>
                   {estado.cuentas.map((c) => {
                     const d = estado.destinos.find((x) => x.grupo === g.id && x.cuenta === c.slug);
                     return (
@@ -129,6 +132,8 @@ export function InformeTelegram() {
                       </div>
                     );
                   })}
+                  <Voz key={g.voz_texto} chat={g} gemini={estado.gemini} ocupado={ocupado !== null}
+                    onGuardar={(voz, t) => guardar("app_config_telegram_voz", { p_grupo: g.id, p_voz: voz, p_texto: t }, "Guardado.")} />
                 </div>
               ))}
             </div>
@@ -155,5 +160,23 @@ export function InformeTelegram() {
       )}
       {aviso && <p role="status" className={`mt-3 text-sm ${aviso.ok ? "text-green" : "text-red"}`}>{aviso.texto}</p>}
     </section>
+  );
+}
+
+function Voz({ chat, gemini, ocupado, onGuardar }: { chat: Chat; gemini: boolean; ocupado: boolean; onGuardar: (voz: boolean, texto: string) => void }) {
+  const [texto, setTexto] = useState(chat.voz_texto);
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" className="size-4" checked={chat.voz} disabled={ocupado} onChange={() => onGuardar(!chat.voz, chat.voz_texto)} /> 🎙️ Nota de voz
+      </label>
+      {chat.voz && (
+        <form className="flex flex-wrap items-center gap-2 pl-6" onSubmit={(e) => { e.preventDefault(); onGuardar(true, texto); }}>
+          <textarea rows={2} maxLength={200} value={texto} disabled={ocupado} onChange={(e) => setTexto(e.target.value)} aria-label={`Lo que dice la nota de voz para ${chat.titulo}`} className={`${CAMPO} w-full`} />
+          {texto.trim() !== chat.voz_texto && <button type="submit" disabled={ocupado || !texto.trim()} className={BOTON}>Guardar frase</button>}
+          {!gemini && <p className="text-xs text-amber">Falta la llave de Gemini (arriba, en esta misma pantalla). Sin ella el informe llega sin voz.</p>}
+        </form>
+      )}
+    </div>
   );
 }

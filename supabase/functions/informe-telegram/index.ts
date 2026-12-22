@@ -1,18 +1,21 @@
-// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario y cartera) a grupos de Telegram.
+// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario y cartera) a grupos y personas por Telegram,
+// con una nota de voz que saluda antes del informe (ver voz.ts).
 //
 // POST /functions/v1/informe-telegram
 //   Con la sesión del dueño (Authorization: Bearer):
-//     { accion: "buscar" }          → comprueba la clave del bot y busca los grupos donde lo agregaron.
+//     { accion: "buscar" }          → comprueba la clave del bot y busca los grupos donde lo agregaron y las personas que tocaron Iniciar.
 //     { accion: "vista", cuenta }   → devuelve el texto del informe completo sin enviarlo.
 //     { accion: "probar", cuenta, grupo } → le envía ya a ese grupo lo que tiene marcado de esa empresa, como prueba.
 //   Con la cabecera x-sync-token (cron cada hora):
-//     { accion: "cron" }            → envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
+//     { accion: "cron" }            → anota personas y grupos nuevos y envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
 //
 // Las ventas se piden a Effi en el momento (MCP "indicadores"); cartera y avisos salen de lo que ya guarda el asistente.
 // La clave del bot vive en el Vault. Va dentro de la dirección de la API de Telegram, así que ningún error de red se
 // devuelve ni se registra tal cual (ver `telegram`).
 
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, type Datos, type Entrada, type Ventas } from './mensaje.ts';
+
+import { hablar } from './voz.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -106,52 +109,89 @@ async function telegram(clave: string, metodo: string, cuerpo: unknown = {}) {
   let res: Response;
   try {
     res = await fetch(`https://api.telegram.org/bot${clave}/${metodo}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo), signal: AbortSignal.timeout(20_000),
+      method: 'POST', signal: AbortSignal.timeout(20_000),
+      ...(cuerpo instanceof FormData ? { body: cuerpo } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }),
     });
   } catch { throw new ErrorTelegram('Telegram no respondió. Intenta otra vez en un minuto.'); } // el error original trae la clave
   const j: D | null = await res.json().catch(() => null);
   if (j?.ok) return j.result;
   if (res.status === 401 || res.status === 404) throw new ErrorTelegram('Telegram no reconoce la clave del bot. Cópiala otra vez desde BotFather.');
-  if (res.status === 403) throw new ErrorTelegram('El bot ya no está en el grupo o no puede escribir. Agrégalo otra vez al grupo.');
+  if (res.status === 403) throw new ErrorTelegram('El bot ya no puede escribir ahí. Si es un grupo, agrégalo otra vez; si es una persona, que abra el bot y toque Iniciar.');
   throw new ErrorTelegram(`Telegram: ${String(j?.description ?? `error ${res.status}`).slice(0, 150)}`, j?.parameters?.migrate_to_chat_id);
 }
 
 const migrar = (viejo: number, nuevo: number) =>
   sb(`tg_grupos?chat_id=eq.${viejo}`, { method: 'PATCH', body: JSON.stringify({ chat_id: nuevo }) });
 
-// Devuelve el número con el que quedó el grupo.
-async function enviar(clave: string, chat: number, text: string): Promise<number> {
-  const cuerpo = { text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
-  try { await telegram(clave, 'sendMessage', { chat_id: chat, ...cuerpo }); return chat; } catch (e) {
+// `cuerpo` recibe el número del grupo. Devuelve lo que respondió Telegram y el número con el que quedó el grupo.
+async function mandar(clave: string, chat: number, metodo: string, cuerpo: (chat: number) => unknown): Promise<{ r: D; chat: number }> {
+  try { return { r: await telegram(clave, metodo, cuerpo(chat)), chat }; } catch (e) {
     // Telegram le cambia el número al grupo cuando lo convierte en supergrupo.
     if (!(e instanceof ErrorTelegram) || !e.migrado) throw e;
-    await telegram(clave, 'sendMessage', { chat_id: e.migrado, ...cuerpo });
-    return await migrar(chat, e.migrado).then(() => e.migrado!, (x) => { console.error('migrar', texto(x)); return chat; });
+    const nuevo = e.migrado, r = await telegram(clave, metodo, cuerpo(nuevo));
+    return { r, chat: await migrar(chat, nuevo).then(() => nuevo, (x) => { console.error('migrar', texto(x)); return chat; }) };
   }
+}
+const enviar = async (clave: string, chat: number, text: string) =>
+  (await mandar(clave, chat, 'sendMessage', (chat_id) => ({ chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }))).chat;
+
+// Saludo de voz. Nunca detiene el informe: devuelve null si salió (o está apagada) o el motivo si no se pudo.
+async function saludar(clave: string, chat: number): Promise<string | null> {
+  try {
+    const [g] = await sb(`tg_grupos?chat_id=eq.${chat}&select=voz,voz_texto,voz_archivo`);
+    if (!g?.voz) return null;
+    if (g.voz_archivo) {
+      try { await mandar(clave, chat, 'sendVoice', (chat_id) => ({ chat_id, voice: g.voz_archivo })); return null; }
+      catch (e) { console.error('voz guardada', texto(e)); } // se vuelve a generar
+    }
+    const llave = await rpc('tg_gemini', {});
+    if (!llave) return 'Falta la llave de Gemini para la nota de voz';
+    const { audio, segundos } = await hablar(llave, g.voz_texto);
+    const { r, chat: final } = await mandar(clave, chat, 'sendVoice', (chat_id) => {
+      const f = new FormData();
+      f.set('chat_id', String(chat_id)); f.set('duration', String(segundos)); f.set('voice', audio, 'saludo.mp3');
+      return f;
+    });
+    // El filtro por frase evita guardar un audio viejo si el dueño la cambió mientras tanto.
+    const archivo = r.voice?.file_id;
+    if (archivo) await sb(`tg_grupos?chat_id=eq.${final}&voz_texto=eq.${encodeURIComponent(g.voz_texto)}`, { method: 'PATCH', body: JSON.stringify({ voz_archivo: archivo }) });
+    return null;
+  } catch (e) { console.error('saludar', texto(e)); return texto(e); }
 }
 
 async function buscarGrupos(clave: string) {
   const yo = await telegram(clave, 'getMe');
   await sb('tg_ajustes?id=eq.true', { method: 'PATCH', body: JSON.stringify({ bot: yo.username }) });
-  const avisos: D[] = await telegram(clave, 'getUpdates', { limit: 100, allowed_updates: ['message', 'my_chat_member'] });
-  const grupos = new Map<number, string>(), fuera = new Set<number>();
-  for (const a of avisos) {
-    const chat = a.my_chat_member?.chat ?? a.message?.chat;
-    if (!chat || !['group', 'supergroup'].includes(chat.type)) continue;
-    const estado = a.my_chat_member?.new_chat_member?.status;
-    if (estado === 'left' || estado === 'kicked' || a.message?.migrate_to_chat_id) {
-      if (a.message?.migrate_to_chat_id) await migrar(chat.id, a.message.migrate_to_chat_id).catch(() => {}); // ya estaba migrado
-      grupos.delete(chat.id); fuera.add(chat.id);
-    } else { grupos.set(chat.id, String(chat.title ?? 'Grupo')); fuera.delete(chat.id); }
+  const vistos = new Map<number, { tipo: string; titulo: string; nombre: string }>(), fuera = new Set<number>();
+  for (let offset = 0, vuelta = 0; vuelta < 10; vuelta++) {
+    const avisos: D[] = await telegram(clave, 'getUpdates', { offset, limit: 100, allowed_updates: ['message', 'my_chat_member'] });
+    if (!avisos.length) break;
+    for (const a of avisos) {
+      offset = a.update_id + 1;
+      const chat = a.my_chat_member?.chat ?? a.message?.chat;
+      if (!chat || !['group', 'supergroup', 'private'].includes(chat.type)) continue;
+      const estado = a.my_chat_member?.new_chat_member?.status;
+      if (estado === 'left' || estado === 'kicked' || a.message?.migrate_to_chat_id) {
+        if (a.message?.migrate_to_chat_id) await migrar(chat.id, a.message.migrate_to_chat_id).catch(() => {}); // ya estaba migrado
+        vistos.delete(chat.id); fuera.add(chat.id);
+      } else {
+        const nombre = String(chat.first_name ?? '').trim().slice(0, 40) || 'Hola';
+        const titulo = chat.type === 'private'
+          ? [chat.first_name, chat.last_name, chat.username ? `(@${chat.username})` : null].filter(Boolean).join(' ') || 'Sin nombre' : String(chat.title ?? 'Grupo');
+        vistos.set(chat.id, { tipo: chat.type === 'private' ? 'persona' : 'grupo', titulo: titulo.slice(0, 120), nombre }); fuera.delete(chat.id);
+      }
+    }
+    // Se guarda antes de pedir la siguiente tanda: al pedirla, Telegram olvida esta.
+    if (fuera.size) await sb(`tg_grupos?chat_id=in.(${[...fuera].join(',')})`, { method: 'DELETE' });
+    const filas = [...vistos].map(([chat_id, { tipo, titulo }]) => ({ chat_id, tipo, titulo, visto_en: new Date().toISOString() }));
+    if (filas.length) {
+      // Las personas nuevas entran con su saludo; a las que ya estaban no se les toca la frase.
+      const nuevas = filas.filter((f) => f.tipo === 'persona').map((f) => ({ ...f, voz_texto: `${vistos.get(f.chat_id)!.nombre}, te envío el informe diario. ¡Que tengas un buen día!` }));
+      if (nuevas.length) await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates' }, body: JSON.stringify(nuevas) });
+      await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
+    }
   }
-  if (fuera.size) await sb(`tg_grupos?chat_id=in.(${[...fuera].join(',')})`, { method: 'DELETE' });
-  if (grupos.size) {
-    await sb('tg_grupos?on_conflict=chat_id', {
-      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify([...grupos].map(([chat_id, titulo]) => ({ chat_id, titulo, visto_en: new Date().toISOString() }))),
-    });
-  }
-  return { bot: yo.username, nuevos: grupos.size };
+  return { bot: yo.username };
 }
 
 // ───────── Entradas ─────────
@@ -160,9 +200,12 @@ const llaves = (): Promise<{ slug: string; api_key: string }[]> => rpc('effi_get
 
 async function cron() {
   const [[ajustes], clave] = await Promise.all([sb('tg_ajustes?select=activo,hora'), rpc('tg_clave', {})]);
-  if (!ajustes?.activo || !clave) return { omitido: 'apagado' };
+  if (!clave) return { omitido: 'sin clave' };
+  await buscarGrupos(clave).catch((e) => console.error('buscar', texto(e)));
+  if (!ajustes?.activo) return { omitido: 'apagado' };
   const [cuentas, keys, destinos] = await Promise.all([cuentasTienda(), llaves(), sb('tg_destinos?select=cuenta,chat_id,secciones') as Promise<D[]>]);
   const resumen: Record<string, string> = {};
+  const saludos = new Map<number, Promise<string | null>>(); // un solo saludo aunque reciba varias empresas
   await Promise.all(cuentas.map(async (c) => {
     const suyos = destinos.filter((d) => d.cuenta === c.slug);
     const local = horaLocal(c), atraso = Number(local.slice(11, 13)) - ajustes.hora;
@@ -176,7 +219,10 @@ async function cron() {
       try {
         if (!key) throw new Error('Falta la API key de Effi de esta empresa');
         datos ??= cifras(c, key, ajustes.hora);
-        chat = await enviar(clave, d.chat_id, armarMensaje({ ...(await datos), secciones: d.secciones }));
+        const t = armarMensaje({ ...(await datos), secciones: d.secciones });
+        if (!saludos.has(d.chat_id)) saludos.set(d.chat_id, saludar(clave, d.chat_id));
+        mensaje = await saludos.get(d.chat_id)!;
+        chat = await enviar(clave, d.chat_id, t);
         ok = true;
       } catch (e) { mensaje = texto(e); console.error('informe-telegram', c.slug, mensaje); }
       await sb(`tg_envios?chat_id=eq.${chat}&cuenta=eq.${c.slug}&fecha=eq.${fecha}`, { method: 'PATCH', body: JSON.stringify({ ok, mensaje }) });
@@ -210,8 +256,10 @@ Deno.serve(async (req) => {
       const grupo = /^-?\d+$/.test(String(b.grupo)) ? String(b.grupo) : '0';
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);
       if (!clave || !destino) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y marca qué recibe ese grupo.' });
-      await enviar(clave, destino.chat_id, armarMensaje({ ...(await cifras(c, key, ajustes.hora)), secciones: destino.secciones, prueba: true }));
-      return json(200, { ok: true });
+      const t = armarMensaje({ ...(await cifras(c, key, ajustes.hora)), secciones: destino.secciones, prueba: true });
+      const sinVoz = await saludar(clave, destino.chat_id);
+      await enviar(clave, destino.chat_id, t);
+      return json(200, { ok: true, sin_voz: sinVoz });
     }
     if (b.accion === 'buscar') {
       const clave = await rpc('tg_clave', {});
