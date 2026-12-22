@@ -98,8 +98,11 @@ const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 // Empresa y usuario de Effi detrás de la llave (una vez al día), para mostrarlos en Configuración.
 async function empresa(cuenta: string, key: string) {
-  const [e] = await sb(`effi_empresa?cuenta=eq.${cuenta}&select=actualizado_en`);
-  if (e && Date.now() - Date.parse(e.actualizado_en) < 24 * 3600_000) return;
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
+  const huella = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const [e] = await sb(`effi_empresa?cuenta=eq.${cuenta}&select=actualizado_en,key_huella`);
+  // Se vuelve a leer cada 24 h, o enseguida si cambiaron la API key (otro usuario de Effi).
+  if (e && e.key_huella === huella && Date.now() - Date.parse(e.actualizado_en) < 24 * 3600_000) return;
   const mcp = new Mcp(key);
   await mcp.iniciar();
   const d = await mcp.empresa();
@@ -107,7 +110,7 @@ async function empresa(cuenta: string, key: string) {
     method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
     body: JSON.stringify({
       cuenta, empresa_id: d?.empresa?.id ?? null, empresa_nombre: d?.empresa?.nombre ?? null,
-      usuario_nombre: d?.usuario?.nombre ?? null, perfil: d?.usuario?.perfil ?? null, actualizado_en: new Date().toISOString(),
+      usuario_nombre: d?.usuario?.nombre ?? null, perfil: d?.usuario?.perfil ?? null, key_huella: huella, actualizado_en: new Date().toISOString(),
     }),
   });
 }
