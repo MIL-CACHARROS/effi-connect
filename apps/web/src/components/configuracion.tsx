@@ -6,6 +6,7 @@ import { Check, Copy, KeyRound, Pause, Pencil, Play, Plus, Radio, Trash2 } from 
 import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
 import { InformeTelegram } from "@/components/informe-telegram";
+import { LucidBot } from "@/components/lucid-bot";
 import { entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import type { ModoFide } from "@/lib/modulos";
@@ -131,6 +132,8 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
       </section>
 
       <InformeTelegram />
+
+      <LucidBot supabaseUrl={supabaseUrl} />
 
       <ModulosPanel modo={fide} />
       <AccesoPanel libre={entradaLibre} onCambio={refrescar} />
