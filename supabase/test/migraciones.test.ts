@@ -1086,6 +1086,52 @@ describe('migraciones de Supabase', () => {
     expect((await como(dueno, () => db.query(`select * from public.lucid_pedidos`))).rows).toEqual([]);
     expect(JSON.stringify((await db.query(`select public.pauta_para_conector('2020-01-01', '2030-01-01')`)).rows)).not.toMatch(/Ana P|300000000/);
   });
+  it('califica cada anuncio con pedidos ya terminados y no opina cuando faltan datos', async () => {
+    // Venta 100.000, costo 50.000, flete 10.000 (y 5.000 más si se devuelve). Todos los pedidos son del mismo día.
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, tz_offset_min) values ('NOTA_CO', 'Nota', 'tienda', 'CO', 'COP', 32, -300);
+      insert into public.app_costos_producto (cuenta, producto, costo) values ('NOTA_CO', 'CAJA', 50000);
+      insert into public.meta_cuentas_ads (id, nombre, red) values ('91', 'NotaMeta', 'meta'), ('92', 'NotaTik', 'tiktok');`);
+    const casos: [string, number, number, number, number, string, string, string][] = [
+      // id, gasto, entregados, devueltos, en camino, cuenta, nota, motivo
+      ['900000001', 100000, 11, 1, 0, '91', 'subir', 'gana_bien'],
+      ['900000002', 400000, 11, 1, 0, '92', 'dejar', 'gana_poco'],
+      ['900000003', 500000, 11, 1, 0, '91', 'mejorar', 'pauta_cara'],
+      ['900000004', 300000, 8, 4, 0, '91', 'mejorar', 'devoluciones'],
+      ['900000005', 900000, 11, 1, 0, '91', 'apagar', 'pauta_cara'],
+      ['900000006', 100000, 2, 10, 0, '91', 'apagar', 'pierde_antes'],
+      ['900000007', 200000, 0, 0, 0, '91', 'apagar', 'sin_pedidos'],
+      ['900000008', 10000, 0, 0, 0, '91', 'faltan_datos', 'pocos'],
+      ['900000009', 10000, 9, 0, 0, '91', 'faltan_datos', 'pocos'],
+      ['900000010', 10000, 12, 0, 8, '91', 'faltan_datos', 'en_camino'],
+      ['900000011', 0, 12, 0, 0, '91', 'faltan_datos', 'sin_gasto'],
+    ];
+    let n = 0;
+    for (const [ad, gasto, si, no, camino, cta] of casos) {
+      if (gasto) await db.query(`insert into public.meta_anuncios_dia (cuenta_id, fecha, anuncio_id, anuncio, gasto_cop) values ($1, '2026-09-02', $2, 'Ad', $3)`, [cta, ad, gasto]);
+      for (const [cuantos, est] of [[si, 4], [no, 5], [camino, 2]] as const) for (let i = 0; i < cuantos; i++) {
+        const id = ++n, guia = `n${String(id).padStart(5, '0')}`;
+        await db.query(`insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, valor_recaudo, recaudo, vigente, contenido) values ('NOTA_CO', 1, 5, $1, $2, '2026-09-02 15:00Z', $3, 100000, true, true, '1 * Caja.')`, [id, guia, est]);
+        await db.query(`insert into public.effi_wallet (cuenta, id, guia_inicial, t_movimiento, valor, vigente) values ('NOTA_CO', $1, $2, 7, -10000, true)`, [800000 + id, guia]);
+        if (est === 5) await db.query(`insert into public.effi_wallet (cuenta, id, guia_inicial, t_movimiento, valor, vigente) values ('NOTA_CO', $1, $2, 9, -5000, true)`, [810000 + id, guia]);
+        await db.query(`insert into public.lucid_pedidos (guia, contacto_id, anuncio_id) values ($1, '1', $2)`, [guia, ad]);
+      }
+    }
+    await db.exec(`refresh materialized view public.effi_mv_guia_wallet`);
+    const ver = async (llenando = false) => (await db.query<{ d: any }>(`select public.calificar_anuncios('NOTA_CO', '2026-09-01', '2026-09-30', $1) d`, [llenando])).rows[0]!.d;
+    const v = await ver();
+    const de = (id: string) => v.anuncios.find((a: any) => a.anuncio_id === id);
+    for (const [ad, , , , , , nota, motivo] of casos) expect([ad, de(ad).nota, de(ad).motivo]).toEqual([ad, nota, motivo]);
+    expect(de('900000001')).toMatchObject({ tope: Math.round((11 * 40000 - 15000) / 12), pauta_pedido: 8333, activo: false });
+    expect(v.redes.map((r: any) => [r.red, r.conectada, r.pedidos])).toEqual([['meta', true, 101], ['tiktok', true, 12], ['google', false, 0]]);
+    expect((await ver(true)).anuncios.every((a: any) => a.nota === 'faltan_datos')).toBe(true);
+    await db.exec(`delete from public.app_costos_producto where cuenta = 'NOTA_CO'`);
+    expect((await ver()).anuncios.find((a: any) => a.anuncio_id === '900000001').motivo).toBe('sin_costo');
+
+    const otro = '00000000-0000-0000-0000-000000000002';
+    expect((await como(otro, () => db.query<{ d: any }>(`select public.app_calificar_anuncios() d`))).rows[0]!.d).toBeNull();
+    await expect(como(otro, () => db.query(`select public.calificacion_actual()`))).rejects.toThrow(/permission denied/);
+    expect((await db.query<{ d: any }>(`select public.pauta_para_conector('2026-09-01', '2026-09-30') d`)).rows[0]!.d.calificacion).toHaveProperty('redes');
+  });
   it('inventario: agotados, reposición y categorías solo para quien tiene el módulo; las ventas las escribe el servidor', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const otro = '00000000-0000-0000-0000-000000000002';

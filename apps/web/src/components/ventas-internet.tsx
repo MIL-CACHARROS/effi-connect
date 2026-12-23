@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { diaCorto, dinero, entero, haceCuanto, pct } from "@/lib/formato";
 import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
+import { CalificarAnuncios } from "@/components/calificar-anuncios";
 
 type AnuncioV = { anuncio_id: string; anuncio: string | null; campana: string | null; gasto: number | null; chats: number | null; pedidos: number; entregados: number; devueltos: number; venta: number; queda: number | null; falta_costo: boolean };
 type ProductoV = { producto: string; costo_unidad: number | null; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; cobros: number; costo: number | null; pauta: number; queda: number | null };
@@ -43,7 +44,7 @@ export function VentasInternet({ datos }: { datos: DatosInternet }) {
             className={`rounded-full px-4 py-2 text-sm font-semibold ${vista === id ? "btn-primary text-white" : "border border-line text-muted hover:text-text"}`}>{nombre}</button>
         ))}
       </div>
-      {vista === "anuncios" && <Anuncios datos={datos} plata={plata} />}
+      {vista === "anuncios" && <><CalificarAnuncios cuenta={datos.cuenta} /><Anuncios datos={datos} plata={plata} /></>}
       {vista === "productos" && <Productos filas={datos.productos} plata={plata} />}
       {vista === "devoluciones" && <Devoluciones filas={datos.devoluciones} plata={plata} />}
       {vista === "clientes" && <ClientesInternet plata={plata} />}
