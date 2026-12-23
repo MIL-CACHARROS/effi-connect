@@ -6,6 +6,7 @@ import { Encabezado } from "@/components/encabezado";
 import { GastoPorDia } from "@/components/charts";
 import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
 import { TablaCuentasAds, type CuentaAds } from "@/components/publicidad-cuentas";
+import { AnunciosMeta, PautaNeta, type Anuncio, type MesNeto } from "@/components/pauta-neta";
 import { Doble, cop, enLocal, portafolio } from "@/components/publicidad-montos";
 
 // 📢 Publicidad: todo el gasto de Meta que tiene Panel Mil Cacharros, por país, día, cuenta publicitaria y campaña. Casi todo llega
@@ -42,7 +43,9 @@ export default async function PublicidadPage({ searchParams }: PageProps<"/publi
   const hasta = f.hasta > hoy ? hoy : f.hasta;
 
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("publicidad_resumen", { p_cuentas: f.cuentas, p_desde: f.desde, p_hasta: hasta });
+  const args = { p_cuentas: f.cuentas, p_desde: f.desde, p_hasta: hasta };
+  const [{ data, error }, { data: neta, error: errNeta }] = await Promise.all([supabase.rpc("publicidad_resumen", args), supabase.rpc("publicidad_neta", args)]);
+  const n = neta as { meses: MesNeto[]; anuncios: Anuncio[] } | null;
   const r = data as Resumen | null;
   const tiendas = [...(r?.por_tienda ?? [])].sort((a, b) => ordenCuenta(a.cuenta) - ordenCuenta(b.cuenta));
   const paises = tiendas.map((t) => ({ cuenta: t.cuenta, nombre: infoCuenta(t.cuenta).nombre, color: COLOR[infoCuenta(t.cuenta).pais] ?? "#8a94a8", divisa: infoCuenta(t.cuenta).divisa }));
@@ -83,6 +86,8 @@ export default async function PublicidadPage({ searchParams }: PageProps<"/publi
           />
         ))}
       </div>
+
+      <PautaNeta meses={n?.meses ?? []} error={errNeta?.message} />
 
       <Panel titulo="Gasto por día" detalle={`Por país de entrega${r?.ultimo_dia ? ` · último día con gasto: ${diaCorto(r.ultimo_dia)}` : ""}`} className="mb-3">
         {r?.por_dia.length
@@ -154,6 +159,8 @@ export default async function PublicidadPage({ searchParams }: PageProps<"/publi
           <TablaCuentasAds filas={r.por_cuenta_ads} tiendas={tiendas.map((t) => t.cuenta)} total={Number(r.total)} unica={unica} />
         ) : <Vacio>Sin gasto en este periodo.</Vacio>}
       </Panel>
+
+      {n?.anuncios.length ? <AnunciosMeta filas={n.anuncios} /> : null}
 
       <Panel
         titulo="Campañas"

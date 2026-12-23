@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
 import { InformeTelegram } from "@/components/informe-telegram";
 import { LucidBot } from "@/components/lucid-bot";
+import { MetaPauta } from "@/components/meta-pauta";
 import { entero, haceCuanto } from "@/lib/formato";
 import { infoCuenta } from "@/lib/paises";
 import type { ModoFide } from "@/lib/modulos";
@@ -132,6 +133,8 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
       </section>
 
       <InformeTelegram />
+
+      <MetaPauta />
 
       <LucidBot supabaseUrl={supabaseUrl} />
 

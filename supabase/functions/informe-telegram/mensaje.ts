@@ -9,7 +9,8 @@ export type Datos = {
   por_agotarse: { n: number; top: { nombre: string; stock: number; dias: number }[] };
   quietos: { n: number; valor: number } | null;
 };
-export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera';
+export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera' | 'pauta';
+export type MesPauta = { mes: string; entregadas: number; devueltas: number; abiertas: number; venta_neta: number; pauta: number | null; pauta_por_entregado: number | null; queda: number | null };
 export type Fila = { nombre: string; valor: number };
 export type Deuda = { total: number; vencido: number; mas_90: number; quienes: Fila[] };
 export type Entrada = {
@@ -28,6 +29,7 @@ export type Entrada = {
     sin_despachar: number; en_camino: number; novedades: number; en_oficina: number;
   } | null;
   contabilidad?: { entro: number; salio: number; compras_mes: number; compras_antes: number | null; egresos: { nombre: string; valor: number }[] } | null;
+  pauta?: { falla: boolean; gasto_dia: number; meses: MesPauta[] } | null; // null = la empresa no paga pauta o Meta no está conectada
   prueba?: boolean;
 };
 
@@ -136,6 +138,22 @@ export function armarMensaje(e: Entrada): string {
     if (g.en_oficina) x.push(`• Esperan en oficina: ${num(g.en_oficina)}. Avísales a esos clientes para que no se devuelvan`);
     if (g.novedades) x.push(`• Con novedad: ${num(g.novedades)}. Hay que resolverlas`);
     if (g.sin_despachar) x.push(`• Con guía hecha y sin salir: ${num(g.sin_despachar)}`);
+    partes.push(x.join('\n'));
+  }
+
+  // Pauta contra venta neta (gasto de Meta y guías de Effi)
+  if (va('pauta') && e.pauta) {
+    const { falla, gasto_dia, meses } = e.pauta;
+    const x = [falla && !gasto_dia ? '📢 <b>Pauta de Facebook e Instagram</b>' : `📢 <b>Pauta del día: ${plata(gasto_dia)}</b> en Facebook e Instagram`];
+    if (falla) x.push('⚠️ El gasto no se está actualizando. Revisa la llave de Meta en Configuración');
+    for (const m of meses.slice(0, 2)) {
+      const nombre = MESES[Number(m.mes.slice(5, 7)) - 1]!, actual = m.mes === e.dia.slice(0, 7);
+      x.push(`<b>${nombre[0]!.toUpperCase()}${nombre.slice(1)}${actual ? ', hasta hoy' : ''}</b>`,
+        `• Entregados: ${num(m.entregadas)} · devueltos: ${num(m.devueltas)} · en camino: ${num(m.abiertas)}`,
+        `• Venta neta, sin devoluciones: ${plata(m.venta_neta)}`,
+        m.pauta == null ? '• Pauta: sin datos' : `• Pauta: ${plata(m.pauta)}${m.pauta_por_entregado ? `, o sea ${plata(m.pauta_por_entregado)} por pedido entregado` : ''}`,
+        ...(m.queda == null ? [] : [`• Queda ${plata(m.queda)} después de transportadora y pauta. Falta restar el costo del producto`]));
+    }
     partes.push(x.join('\n'));
   }
 

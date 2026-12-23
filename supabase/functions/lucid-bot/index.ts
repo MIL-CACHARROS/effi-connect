@@ -4,7 +4,7 @@
 //
 // Solo consulta: a Lucid Bot únicamente le hace GET (ver mcp.ts). Sin la clave correcta responde 401 a todo.
 // Ni la clave ni la API key de Lucid Bot se escriben en los registros.
-import { atender, type Leer } from './mcp.ts';
+import { atender, type Leer, type LeerPauta } from './mcp.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -38,6 +38,16 @@ const lector = (key: string): Leer => async (ruta) => {
   }
 };
 
+const pauta: LeerPauta = async (desde, hasta) => {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/pauta_para_conector`, {
+    method: 'POST',
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_desde: desde, p_hasta: hasta }),
+  });
+  if (!res.ok) throw new Error(`pauta_para_conector HTTP ${res.status}`);
+  return await res.json();
+};
+
 Deno.serve(async (req) => {
   try {
     const clave = /^Bearer\s+(mc_[0-9a-f]{64})$/i.exec(req.headers.get('authorization') ?? '')?.[1];
@@ -50,7 +60,7 @@ Deno.serve(async (req) => {
     try { mensaje = JSON.parse(cuerpo); } catch {
       return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON no válido' } });
     }
-    const r = await atender(mensaje, key ? lector(key) : null);
+    const r = await atender(mensaje, key ? lector(key) : null, pauta);
     return r ? json(200, r) : new Response(null, { status: 202 });
   } catch (e) {
     console.error('lucid-bot', e instanceof Error ? e.message : 'error');

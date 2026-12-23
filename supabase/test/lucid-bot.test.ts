@@ -10,7 +10,7 @@ describe('conector de Lucid Bot', () => {
     expect((await pedir('initialize', { protocolVersion: '2025-06-18' })).result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'lucid-bot' } });
     expect((await pedir('initialize', { protocolVersion: 'otra' })).result.protocolVersion).toBe('2025-11-25');
     const { tools } = (await pedir('tools/list')).result;
-    expect(tools).toHaveLength(HERRAMIENTAS.length);
+    expect(tools).toHaveLength(HERRAMIENTAS.length + 1);
     for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, null)).toBeNull();
     expect((await atender([], null))!.error.code).toBe(-32600);
@@ -37,6 +37,16 @@ describe('conector de Lucid Bot', () => {
       ['buscar_contacto', { campo: 'nombre', valor: 'x' }], ['respuestas_de_asesor', { asesor_id: 1, desde: 'ayer', hasta: 'hoy' }]] as const) {
       expect((await usar(h, a, leer)).result.isError).toBe(true);
     }
+  });
+  it('da la pauta contra la venta neta aunque falte la llave de Lucid Bot', async () => {
+    const ver = (args: unknown, pauta: any) => atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pauta_y_venta_neta', arguments: args } }, null, pauta) as Promise<any>;
+    const r = (await ver({ desde: '2026-10-01', hasta: '2026-11-30' }, async (d: string, h: string) => ({ d, h }))).result;
+    expect(r.isError).toBe(false);
+    expect(JSON.parse(r.content[0].text)).toEqual({ d: '2026-10-01', h: '2026-11-30' });
+    expect((await ver({ desde: '2026-11-30', hasta: '2026-10-01' }, async () => ({}))).result.isError).toBe(true);
+    const mal = (await ver({ desde: '2026-10-01', hasta: '2026-10-02' }, async () => { throw new Error('secreto'); })).result;
+    expect(mal.isError).toBe(true);
+    expect(mal.content[0].text).not.toContain('secreto');
   });
   it('explica los fallos con palabras sencillas', async () => {
     expect((await usar('cuenta', {}, null)).result.content[0].text).toContain('Falta pegar la API key');

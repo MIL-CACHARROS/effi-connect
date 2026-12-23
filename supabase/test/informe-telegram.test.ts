@@ -73,6 +73,20 @@ describe('informe de Telegram', () => {
     expect(t.split('Proveedor Uno').length).toBe(2);
     expect(armarMensaje({ ...base(), secciones: ['proveedores'], proveedores: null, cartera: null })).toContain('Effi no entregó las compras');
   });
+  it('pauta: compara con lo entregado, avisa si dejó de llegar y calla si no está conectada', () => {
+    const mes = { mes: '2026-12', entregadas: 100, devueltas: 30, abiertas: 20, venta_neta: 10_000_000, pauta: 900_000, pauta_por_entregado: 9_000, queda: 7_000_000 };
+    const pauta = { falla: false, gasto_dia: 50_000, meses: [mes, { ...mes, mes: '2026-11', pauta: null, pauta_por_entregado: null, queda: null }] };
+    const t = armarMensaje({ ...base(), secciones: ['pauta'], pauta });
+    expect(t).toContain('Pauta del día: $ 50.000</b>');
+    expect(t).toContain('<b>Diciembre, hasta hoy</b>\n• Entregados: 100 · devueltos: 30 · en camino: 20');
+    expect(t).toContain('$ 900.000, o sea $ 9.000 por pedido entregado\n• Queda $ 7.000.000');
+    expect(t).toContain('<b>Noviembre</b>');
+    expect(t).toContain('• Pauta: sin datos');
+    const falla = armarMensaje({ ...base(), secciones: ['pauta'], pauta: { ...pauta, falla: true, gasto_dia: 0 } });
+    expect(falla).toContain('no se está actualizando');
+    expect(falla).not.toContain('Pauta del día');
+    expect(armarMensaje({ ...base(), secciones: ['pauta'], pauta: null })).not.toContain('Facebook');
+  });
   it('ventas: lo más vendido, descuentos y devoluciones', () => {
     const e = base(); e.secciones = ['ventas']; e.ventasDia.kpis.descuentos = 50;
     e.mas_vendidos = [{ nombre: 'Vaso', unidades: 3, total: 90 }, { nombre: 'Plato', unidades: 1, total: 10 }];

@@ -151,12 +151,13 @@ async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]
   const compras = await extra('proveedores', () => proveedores(mcp, dia, pasado));
   const deudas = await extra('cartera', () => cartera(mcp, hoy), 'proveedores');
   const top = await extra('ventas', () => rpc('tg_mas_vendidos', { p_cuenta: c.slug, p_dia: dia }) as Promise<NonNullable<Entrada['mas_vendidos']>>);
+  const pauta = await extra('pauta', () => rpc('tg_pauta', { p_cuenta: c.slug, p_dia: dia }) as Promise<Entrada['pauta']>);
   const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
   const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`);
   return {
     empresa: c.nombre, dia, moneda: c.divisa || 'COP', parcial: dia === hoy, ventasDia, semanaPasada, mes, mesPasado, datos,
     alertas: bloques[0]?.datos?.alertas ?? [], mas_vendidos: top ?? undefined,
-    logistica: envios, contabilidad: cuentas, proveedores: compras, cartera: deudas,
+    logistica: envios, contabilidad: cuentas, proveedores: compras, cartera: deudas, pauta,
   };
 }
 
@@ -328,7 +329,7 @@ Deno.serve(async (req) => {
       const key = (await llaves()).find((k) => k.slug === b.cuenta)?.api_key;
       if (!c || !key) return json(400, { ok: false, mensaje: 'Esa empresa no está conectada o está pausada.' });
       const [ajustes] = await sb('tg_ajustes?select=hora');
-      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['ventas', 'logistica', 'contabilidad', 'proveedores', 'cartera'])) });
+      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['ventas', 'logistica', 'contabilidad', 'proveedores', 'cartera', 'pauta'])) });
       const clave = await rpc('tg_clave', {});
       const grupo = /^-?\d+$/.test(String(b.grupo)) ? String(b.grupo) : '0';
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);
