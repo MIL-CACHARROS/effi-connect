@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -19,7 +19,7 @@ export type DatosInternet = {
 };
 type Clientes = { total: number; repiten: number; devolvieron: number; filas: { telefono: string | null; nombre: string; ciudad: string | null; pedidos: number; entregados: number; devueltos: number; compras: number; ultimo: string }[] };
 
-const VISTAS = [["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"]] as const;
+const VISTAS = [["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"], ["lucidsales", "Lucid Sales"]] as const;
 const CORTES = [["mes", "Por mes"], ["producto", "Por producto"], ["ciudad", "Por ciudad"], ["transportadora", "Por transportadora"]] as const;
 const D = ({ children, fuerte, rojo }: { children: ReactNode; fuerte?: boolean; rojo?: boolean }) =>
   <td className={`text-right num ${fuerte ? "font-semibold" : ""} ${rojo ? "text-red" : ""}`}>{children}</td>;
@@ -48,6 +48,7 @@ export function VentasInternet({ datos }: { datos: DatosInternet }) {
       {vista === "productos" && <Productos filas={datos.productos} plata={plata} />}
       {vista === "devoluciones" && <Devoluciones filas={datos.devoluciones} plata={plata} />}
       {vista === "clientes" && <ClientesInternet plata={plata} />}
+      {vista === "lucidsales" && <LucidSales plata={plata} />}
     </>
   );
 }
@@ -202,6 +203,56 @@ function ClientesInternet({ plata }: { plata: Plata }) {
             </TablaScroll>
           ) : <Vacio>Nadie con esos datos.</Vacio>}
           {c.filas.length === 200 && <p className="text-xs text-muted mt-3">Se muestran 200. Busca por nombre, teléfono o ciudad para ver otros.</p>}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+type AnuncioLS = { campana: string | null; conjunto: string | null; anuncio: string; producto: string; mensajes: number; pedidos: number; ventas: number; clics: number; inversion: number };
+type MesLS = {
+  mes: string; leido_en: string; ventas: number; pedidos: number; inversion: number; mensajes: number; confirmados: number; cancelados: number; por_confirmar: number;
+  en_transito: number; en_novedad: number; entregados: number; devueltos: number; anuncios: AnuncioLS[];
+};
+const nombreMes = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString("es-CO", { month: "long", year: "numeric" });
+
+function LucidSales({ plata }: { plata: Plata }) {
+  const [meses, setMeses] = useState<MesLS[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [mes, setMes] = useState("");
+  useEffect(() => {
+    createClient().rpc("app_lucid_sales").then(({ data, error }) => { if (error) setError(error.message); else setMeses((data as MesLS[] | null) ?? []); });
+  }, []);
+  const m = meses?.find((x) => x.mes === mes) ?? meses?.[0];
+  // Lucid Sales no trae el gasto de todos los anuncios: el costo por pedido solo cuenta los que sí lo tienen.
+  const conGasto = (m?.anuncios ?? []).reduce((n, a) => n + (a.inversion > 0 ? a.pedidos : 0), 0);
+  return (
+    <Panel titulo="Lo que dice Lucid Sales" detalle="Copia de sus pantallas, por mes completo. Son los mismos pedidos de las otras pestañas: no los sumes."
+      accion={meses && meses.length > 1 ? <select value={m!.mes} onChange={(e) => setMes(e.target.value)} aria-label="Mes" className="rounded-xl bg-panel-2 border border-line px-3 py-1.5 text-sm">
+        {meses.map((x) => <option key={x.mes} value={x.mes}>{nombreMes(x.mes)}</option>)}</select> : undefined}>
+      {error ? <p className="text-sm text-red">{error}</p> : !meses ? <p className="text-sm text-muted">Cargando…</p> : !m ? <Vacio>Todavía no hay datos guardados. Pídele a Claude que traiga Lucid Sales.</Vacio> : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+            <Kpi etiqueta="Ventas" valor={plata(m.ventas)} nota={`${entero(m.pedidos)} pedidos, incluidos cancelados y devueltos`} acento />
+            <Kpi etiqueta="Pauta en Facebook" valor={plata(m.inversion)} nota={`${plata(conGasto ? m.inversion / conGasto : null)} por pedido · ${entero(m.pedidos - conGasto)} pedidos sin gasto registrado`} />
+            <Kpi etiqueta="Entregados" valor={entero(m.entregados)} nota={`${entero(m.en_transito)} en camino · ${entero(m.en_novedad)} con novedad`} />
+            <Kpi etiqueta="Devueltos" valor={entero(m.devueltos)} nota={`${entero(m.cancelados)} cancelados · ${entero(m.por_confirmar)} por confirmar`} />
+          </div>
+          <TablaScroll>
+            <thead><tr><th>Anuncio</th><th>Producto</th><T>Gasto</T><T>Mensajes</T><T>Clics</T><T>Pedidos</T><T>Ventas</T><T>Gasto por pedido</T></tr></thead>
+            <tbody>
+              {[...m.anuncios].sort((a, b) => b.inversion - a.inversion || b.ventas - a.ventas).map((a, i) => (
+                <tr key={i}>
+                  <td className="max-w-[16rem]"><span className="block truncate font-medium" title={a.anuncio}>{a.anuncio === "organico" ? "Sin anuncio" : /^\d+$/.test(a.anuncio) ? `Anuncio ${a.anuncio}` : a.anuncio}</span>
+                    {a.campana && <span className="block truncate text-xs text-muted">{a.campana}</span>}</td>
+                  <td className="max-w-[16rem] truncate text-muted" title={a.producto}>{a.producto}</td>
+                  <D>{a.inversion > 0 ? plata(a.inversion) : "—"}</D><D>{entero(a.mensajes)}</D><D>{entero(a.clics)}</D><D fuerte>{entero(a.pedidos)}</D><D>{plata(a.ventas)}</D>
+                  <D rojo={a.inversion > 0 && !a.pedidos}>{a.inversion > 0 ? (a.pedidos ? plata(a.inversion / a.pedidos) : "sin pedidos") : "—"}</D>
+                </tr>
+              ))}
+            </tbody>
+          </TablaScroll>
+          <p className="text-xs text-muted mt-3">Leído en Lucid Sales {haceCuanto(m.leido_en)}. Las ventas incluyen pedidos que todavía se pueden devolver. Una raya en Gasto quiere decir que Lucid Sales no sabe cuánto costó ese anuncio.</p>
         </>
       )}
     </Panel>

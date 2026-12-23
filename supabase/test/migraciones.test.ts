@@ -1347,4 +1347,16 @@ describe('migraciones de Supabase', () => {
     expect(d.por_agotarse).toEqual({ n: 1, top: [{ nombre: 'Vaso', stock: 10, dias: 5 }] });
     expect(d.quietos).toEqual({ n: 1, valor: 50 });
   });
+  it('Lucid Sales: se ve la última lectura sin perder la anterior, y solo el dueño', async () => {
+    const guardar = (v: number) => db.query(`select public.lucid_sales_guardar('2026-12-01', $1::jsonb)`, [JSON.stringify({ ventas: v, anuncios: [] })]);
+    await guardar(1); await guardar(2);
+    const ver = async (u: string) => (await como(u, () => db.query<{ d: any }>(`select public.app_lucid_sales() d`))).rows[0]!.d;
+    expect(await ver('00000000-0000-0000-0000-000000000001')).toMatchObject([{ mes: '2026-12', ventas: 2, anuncios: [] }]);
+    expect(await ver('00000000-0000-0000-0000-000000000002')).toBeNull();
+    expect((await db.query(`select 1 from public.lucid_sales_meses`)).rows).toHaveLength(2);
+    for (const f of ['lucid_sales_guardar(date, jsonb)', 'lucid_sales_ver()']) {
+      const r = await db.query<{ a: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a`);
+      expect(r.rows[0]!.a).toBe(false);
+    }
+  });
 });
