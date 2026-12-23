@@ -3,7 +3,7 @@
 // POST /functions/v1/pedidos-anuncio   (cabecera x-sync-token)   ← cron cada 10 minutos (lucid_refrescar)
 //
 // A Lucid Bot solo le hace GET. Recorre los embudos de pedidos, anota los contactos y revisa hasta 200 por pasada (la
-// primera vez tarda varias pasadas en ponerse al día). Guarda solo guía, anuncio e id del contacto: ni textos ni direcciones.
+// primera vez tarda varias pasadas en ponerse al día). Guarda solo guía, anuncio, número en Lucid Sales e id del contacto: ni textos ni direcciones.
 import { esDePedidos, leerPedido, type Pedido } from './leer.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;

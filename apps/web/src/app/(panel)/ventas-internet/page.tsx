@@ -3,22 +3,24 @@ import { createClient, getUsuario } from "@/lib/supabase/server";
 import { leerFiltros } from "@/lib/filtros";
 import { Encabezado } from "@/components/encabezado";
 import { VentasInternet, type DatosInternet } from "@/components/ventas-internet";
+import type { DatosPedidos } from "@/components/pedidos-ganancia";
 
 // 🛍️ Ventas por internet: anuncios, productos, clientes y devoluciones. Solo el dueño (trae datos de clientes).
 export default async function VentasInternetPage({ searchParams }: PageProps<"/ventas-internet">) {
   const u = await getUsuario();
   if (u?.rol !== "owner" || u.fide === "solo") redirect("/");
   const f = leerFiltros(await searchParams);
-  const { data, error } = await (await createClient()).rpc("app_ventas_internet", { p_desde: f.desde, p_hasta: f.hasta });
+  const sb = await createClient(), rango = { p_desde: f.desde, p_hasta: f.hasta };
+  const [{ data, error }, pedidos] = await Promise.all([sb.rpc("app_ventas_internet", rango), sb.rpc("app_pedidos_ganancia", rango)]);
   return (
     <>
       <Encabezado
         titulo="🛍️ Ventas por internet"
-        subtitulo="Qué anuncio trajo cada pedido, cuánto deja cada producto, tus clientes y tus devoluciones. Se cuenta por el día en que se hizo la guía."
+        subtitulo="Cuánto te queda de cada pedido, qué anuncio lo trajo, cuánto deja cada producto, tus clientes y tus devoluciones. Se cuenta por el día en que se hizo la guía."
         f={{ ...f, cuentas: null }} varios tipos={[]}
       />
-      {error && <p className="text-sm text-red mb-4">{error.message}</p>}
-      {data && <VentasInternet datos={data as DatosInternet} />}
+      {(error ?? pedidos.error) && <p className="text-sm text-red mb-4">{(error ?? pedidos.error)!.message}</p>}
+      {data && <VentasInternet key={`${f.desde}${f.hasta}`} datos={data as DatosInternet} pedidos={pedidos.data as DatosPedidos | null} desde={f.desde} hasta={f.hasta} />}
     </>
   );
 }
