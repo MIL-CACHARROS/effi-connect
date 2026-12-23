@@ -19,9 +19,9 @@ export function Doble({ local, enCop, cuenta, fuerte = false }: { local: number 
   );
 }
 
-// "meta_access_token_joaquin" → "Joaquin"; el primero (sin sufijo) es el portafolio Compras FACIL.
+// "meta_access_token_joaquin" → "Joaquin"; el primero (sin sufijo) es el principal.
 export const portafolio = (t: string | null) => {
   if (!t) return "—";
   const s = t.replace(/^meta_access_token_?/, "");
-  return s ? s[0].toUpperCase() + s.slice(1) : "Compras FACIL";
+  return s ? s[0].toUpperCase() + s.slice(1) : "principal";
 };

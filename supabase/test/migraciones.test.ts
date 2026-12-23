@@ -975,6 +975,63 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.app_config_guardar_lucid_bot('')`));
     expect(await entrar(dos)).toEqual([{ api_key: null }]);
   });
+  it('pauta: solo el dueño pega el token, el gasto va a una sola tienda por país y se compara con lo entregado', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'sin@example.com') on conflict (id) do nothing", [dueno, otro]);
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, created_at) values
+      ('PAUTA_A_DO', 'Pauta A', 'tienda', 'DO', 'DOP', 21, '2020-01-01'), ('PAUTA_B_DO', 'Pauta B', 'tienda', 'DO', 'DOP', 22, '2020-01-02')`);
+    const token = 'EA' + 'x1'.repeat(40);
+    await expect(como(otro, () => db.query(`select public.app_config_guardar_meta($1)`, [token]))).rejects.toThrow(/Solo el dueño/);
+    await expect(como(otro, () => db.query(`select public.app_config_meta_tienda('PAUTA_B_DO')`))).rejects.toThrow(/Solo el dueño/);
+    await expect(como(dueno, () => db.query(`select public.app_config_guardar_meta('otra-cosa')`))).rejects.toThrow(/no parece la llave/);
+    await como(dueno, () => db.query(`select public.app_config_guardar_meta($1)`, [token]));
+    const estado = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_config_meta_estado() d`)).then((r) => r.rows[0]!.d);
+    expect(await estado(otro)).toBeNull();
+    const e = await estado(dueno);
+    expect(e.token).toBe(true);
+    expect(JSON.stringify(e)).not.toContain(token);
+
+    const guardar = () => db.query(`select public.meta_guardar($1::jsonb, '{Ads}', '2026-10-01', '2026-10-31')`,
+      [JSON.stringify([{ pais: 'DO', fecha: '2026-10-05', cuenta_ads: 'Ads', campana: 'C', monto_cop: 1000 }])]);
+    const gasto = async () => (await db.query<{ cuenta: string; m: number }>(`select cuenta, monto_cop::int m from public.app_publicidad_diaria where cuenta_ads = 'Ads'`)).rows;
+    await guardar();
+    expect(await gasto()).toEqual([{ cuenta: 'PAUTA_A_DO', m: 1000 }]);
+    await como(dueno, () => db.query(`select public.app_config_meta_tienda('PAUTA_B_DO')`));
+    expect(await gasto()).toEqual([{ cuenta: 'PAUTA_B_DO', m: 1000 }]);
+    await guardar();
+    expect(await gasto()).toEqual([{ cuenta: 'PAUTA_B_DO', m: 1000 }]);
+
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, tz_offset_min) values ('NETA_CO', 'Neta', 'tienda', 'CO', 'COP', 23, -300);
+      insert into public.app_publicidad_diaria (cuenta, fecha, cuenta_ads, monto_cop) values ('NETA_CO', '2026-10-05', 'AdsCO', 30000);
+      insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, valor_recaudo, recaudo, vigente, fecha_anular) values
+        ('NETA_CO', 1, 1, 1, 'n1', '2026-10-03 15:00Z', 4, 100000, true, true, null), ('NETA_CO', 1, 1, 2, 'n2', '2026-10-04 15:00Z', 4, 50000, true, true, null),
+        ('NETA_CO', 1, 1, 3, 'n3', '2026-10-04 15:00Z', 5, 90000, true, true, null), ('NETA_CO', 1, 1, 4, 'n4', '2026-10-04 15:00Z', 4, 90000, true, true, now()),
+        ('NETA_CO', 1, 1, 5, 'n5', '2026-11-02 15:00Z', 4, 70000, true, true, null)`);
+    const estados = (await db.query<{ e: string }>(`select estado_u e from public.v_guias where cuenta = 'NETA_CO' order by id`)).rows.map((r) => r.e);
+    expect(estados.slice(0, 3)).toEqual(['ENTREGADO', 'ENTREGADO', 'DEVOLUCION']);
+    const filas = (await db.query<{ d: any[] }>(`select public.pauta_neta('{NETA_CO}', '2026-10-01', '2026-11-30') d`)).rows[0]!.d;
+    expect(filas.map((f) => f.mes)).toEqual(['2026-11', '2026-10']);
+    expect(filas[1]).toMatchObject({ despachadas: 3, entregadas: 2, devueltas: 1, venta_neta: 150000, pauta: 30000, pauta_por_entregado: 15000, queda: 120000 });
+    expect(filas[0]).toMatchObject({ entregadas: 1, pauta: null, queda: null });
+
+    await db.exec(`insert into public.meta_cuentas_ads (id, nombre) values ('77', 'AdsCO')`);
+    await db.query(`select public.meta_guardar_anuncios($1::jsonb, '77', '2026-10-01', '2026-10-31')`,
+      [JSON.stringify([{ fecha: '2026-10-05', anuncio_id: '9', anuncio: 'Uno', gasto_cop: 30000, chats: 10 }])]);
+    const neta = (u: string) => como(u, () => db.query<{ d: any }>(`select public.publicidad_neta('{NETA_CO}', '2026-10-01', '2026-10-31') d`)).then((r) => r.rows[0]!.d);
+    expect((await neta(dueno)).anuncios[0]).toMatchObject({ anuncio: 'Uno', gasto: 30000, chats: 10, por_chat: 3000 });
+    expect(await neta(otro)).toBeNull();
+    const tg = async (c: string) => (await db.query<{ d: any }>(`select public.tg_pauta($1, '2026-10-05') d`, [c])).rows[0]!.d;
+    expect(await tg('PAUTA_A_DO')).toBeNull(); // no paga la pauta de su país
+    expect((await tg('PAUTA_B_DO')).falla).toBe(true); // todavía no hay revisión
+    await db.query(`select public.meta_anotar(null)`);
+    expect((await tg('PAUTA_B_DO'))).toMatchObject({ falla: false });
+    for (const f of [`pauta_neta('{NETA_CO}', '2026-10-01', '2026-10-31')`, `pauta_para_conector('2026-10-01', '2026-10-31')`, `meta_historial()`]) {
+      await expect(como(dueno, () => db.query(`select public.${f}`))).rejects.toThrow(/permission denied/);
+    }
+    await como(dueno, () => db.query(`select public.app_config_guardar_meta('')`));
+    expect((await estado(dueno)).token).toBe(false);
+  });
   it('inventario: agotados, reposición y categorías solo para quien tiene el módulo; las ventas las escribe el servidor', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const otro = '00000000-0000-0000-0000-000000000002';

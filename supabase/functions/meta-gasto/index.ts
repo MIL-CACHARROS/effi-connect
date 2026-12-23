@@ -8,11 +8,13 @@
 //   en el Vault. Nunca devuelve el token. Un token por portafolio comercial (cada uno con su app y su usuario del sistema);
 //   las cuentas que ve cada token se traen con ese token.
 // El país de entrega decide la tienda; si Meta lo da como "unknown", la etiqueta de la campaña: (COL), (EC), (GT)…
+// Si todas las tiendas son de un solo país, todo el gasto va a ese país.
+// Además guarda el gasto y los chats iniciados por anuncio (meta_guardar_anuncios) y anota si la revisión salió bien (meta_anotar).
 // Las cuentas en otra divisa se pasan a COP con la TRM del mes (app_trm_mes).
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const GRAPH = 'https://graph.facebook.com/v21.0';
+const GRAPH = 'https://graph.facebook.com/v25.0';
 const DAY_MS = 86_400_000;
 
 async function rpc(fn: string, body: unknown) {
@@ -59,6 +61,12 @@ async function todo(url: string, token: string) {
   return filas;
 }
 
+// Chats de WhatsApp, Messenger o Instagram que inició el anuncio.
+function chatsDe(actions: unknown) {
+  const a = (Array.isArray(actions) ? actions : []).find((x) => x?.action_type === 'onsite_conversion.messaging_conversation_started_7d');
+  return Math.round(Number(a?.value ?? 0)) || 0;
+}
+
 function paisMeta(pais: string, campana: string) {
   const p = (pais ?? '').toUpperCase();
   if (/^[A-Z]{2}$/.test(p)) return p;
@@ -82,6 +90,8 @@ async function sincronizar(tokens: { nombre: string; token: string }[], desde: s
       }
     } catch (e) { tokensConError[t.nombre] = (e as Error).message; }
   }
+  const paises = new Set(((await sb('effi_accounts?select=pais&tipo=eq.tienda')) as { pais: string }[]).map((x) => x.pais));
+  const paisUnico = paises.size === 1 ? [...paises][0] : null;
   const trm: { mes: string; usd_cop: number; gtq_cop: number }[] = await sb('app_trm_mes?select=mes,usd_cop,gtq_cop');
   const aCop = (divisa: string, fecha: string) => {
     if (divisa === 'COP') return 1;
@@ -109,16 +119,28 @@ async function sincronizar(tokens: { nombre: string; token: string }[], desde: s
         const factor = aCop(divisa, fecha);
         const monto = Number(r.spend ?? 0) * factor;
         if (!monto) continue;
-        const pais = paisMeta(String(r.country ?? ''), campana);
+        const pais = paisUnico ?? paisMeta(String(r.country ?? ''), campana);
         if (!pais) { sinPais.add(campana); continue; }
         filas.push({ pais, fecha, cuenta_ads: nombre, campana, monto_cop: monto });
         total += monto;
       }
       if (divisa !== 'COP' && datos.length && !aCop(divisa, desde)) throw new Error(`Sin TRM para ${divisa}`);
       nombres.push(nombre);
+      // El detalle por anuncio es un extra: si falla, el gasto por campaña se guarda igual.
+      let errorAnuncios: string | null = null;
+      try {
+        const porAnuncio = await todo(`${GRAPH}/act_${id}/insights?${new URLSearchParams({
+          level: 'ad', time_increment: '1', fields: 'ad_id,ad_name,adset_name,campaign_name,spend,actions', limit: '200',
+          time_range: JSON.stringify({ since: desde, until: hasta }),
+        })}`, token);
+        await rpc('meta_guardar_anuncios', { p_cuenta_id: id, p_desde: desde, p_hasta: hasta, p_filas: porAnuncio.map((r) => ({
+          fecha: r.date_start, anuncio_id: String(r.ad_id), anuncio: String(r.ad_name ?? '(sin nombre)'), conjunto: r.adset_name ?? null,
+          campana: r.campaign_name ?? null, gasto_cop: Number(r.spend ?? 0) * aCop(divisa, String(r.date_start)), chats: chatsDe(r.actions),
+        })) });
+      } catch (e) { errorAnuncios = `Detalle por anuncio: ${(e as Error).message}`; }
       resumen[nombre] = Math.round(total);
       await sb(`meta_cuentas_ads?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify([{ id, nombre, divisa, zona: c.timezone_name ?? null, estado: c.account_status ?? null, token: portafolio, ultima_sync: new Date().toISOString(), ultimo_error: null }]) });
+        body: JSON.stringify([{ id, nombre, divisa, zona: c.timezone_name ?? null, estado: c.account_status ?? null, token: portafolio, ultima_sync: new Date().toISOString(), ultimo_error: errorAnuncios }]) });
     } catch (e) {
       resumen[nombre] = { error: (e as Error).message };
       await sb(`meta_cuentas_ads?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
@@ -126,6 +148,8 @@ async function sincronizar(tokens: { nombre: string; token: string }[], desde: s
     }
   }
   const guardado = nombres.length ? await rpc('meta_guardar', { p_filas: filas, p_cuentas_ads: nombres, p_desde: desde, p_hasta: hasta }) : null;
+  const errores = Object.values(tokensConError);
+  await rpc('meta_anotar', { p_error: errores[0] ?? (cuentas.length ? null : 'La llave sirve, pero no tiene ninguna cuenta publicitaria asignada') });
   return { desde, hasta, portafolios: tokens.map((t) => t.nombre), tokens_con_error: tokensConError, cuentas: resumen, guardado, sin_pais: [...sinPais].slice(0, 10) };
 }
 
