@@ -90,6 +90,17 @@ Solo datos de Effi, consultados en vivo: remisiones y facturas de venta del peri
 - **Conciliada / sin conciliar:** conciliada = sin saldo pendiente y con el pago identificado (medio de pago en la venta o comprobante de ingreso). Parcial = tiene abonos y aún queda saldo. Sin conciliar = con saldo sin abonos, o sin saldo pero sin pago a la vista. Lo parcial se cuenta en "Sin conciliar".
 - **Conciliar (manual):** las listas "Sin conciliar" y "Conciliados" las separa el botón Conciliar, que guarda la venta en `conc_conciliadas`; se puede devolver. El estado del pago en Effi (pago identificado, abono parcial, sin pago) es una columna de ayuda y un filtro, no decide la lista. Esto reemplaza la regla automática del punto anterior.
 
+## 8b. Ganancia de cada pedido por internet (`pedidos_ganancia`, función `pedidos-documentos`)
+Effi es la verdad. Todo va con IVA incluido (venta, compra y costo): no se resta el IVA por pagar; lo que se resta son las devoluciones.
+
+- **Queda** = lo que movió la wallet por la guía (recaudo menos flete, 4x1.000, reliquidaciones y demás cobros) − costo del producto entregado − pauta. El comprobante de ingreso es el soporte del pago y nunca se suma.
+- **Cómo se une:** contacto de Lucid Bot (anuncio, número en Lucid Sales) → número de guía → guía de Effi → factura o remisión → nota crédito o devolución, comprobante de ingreso → wallet por guía inicial.
+- **Terminado:** entregado con dinero en la wallet (o pagado por fuera) y devuelto con su cobro. Lo demás no entra en la cuenta todavía.
+- **Devuelto:** se resta lo que cobró la wallet; el producto se cuenta como recuperado. **Indemnizado:** entra la indemnización y se resta el producto.
+- **Costo:** el que escribe el dueño; si no hay, el último costo de compra del artículo con el mismo nombre + 19 % (Colombia). El renglón FLETE de la guía no es un producto.
+- **Pauta de un pedido:** gasto del anuncio en las fechas ÷ pedidos que trajo. El total resta toda la pauta de las fechas.
+- **No cuadran:** entregado sin dinero (5 días), dinero o factura con otro valor (más de $1.000), guía sin factura, factura anulada, devuelto sin nota crédito (7 días), entregado con nota crédito, entregado con la factura sin cobrar (15 días) y pedidos de Lucid cuya guía no está en Effi. De un documento solo se opina cuando su copia está completa para esa fecha.
+
 ## 9. Panel de operación
 
 Pantalla `/operacion` (módulo Datos). Reúne en un solo lugar lo que ya calcula el panel y agrega dos cálculos (`operacion_panel`):

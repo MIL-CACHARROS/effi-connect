@@ -132,7 +132,7 @@ export const HERRAMIENTAS: Herramienta[] = [
 const PAUTA = {
   nombre: 'pauta_y_venta_neta', titulo: 'Ver pauta contra venta neta',
   descripcion: 'Gasto en Facebook e Instagram contra la venta entregada en Effi, por mes (despachadas, entregadas, devueltas, abiertas, venta_neta, cobros de la transportadora, pauta, pauta_por_entregado), y en ventas_internet por anuncio, por producto y devoluciones por mes, producto, ciudad y transportadora. '
-    + '"queda" en por_mes es ANTES del costo del producto; en ventas_internet ya lo resta, y es null si falta el costo o la pauta. Un mes con guías abiertas todavía cambia. pauta null = no hay gasto cargado, no significa cero. No incluye TikTok ni Google.',
+    + '"queda" en por_mes es ANTES del costo del producto; en ventas_internet ya lo resta, y es null si falta el costo o la pauta. ganancia_por_pedido es la cuenta que manda: pedido por pedido con Effi (wallet, factura, nota crédito, comprobante de ingreso), todo con IVA incluido; no_cuadran lista los pedidos con problemas y fuentes dice de cuándo es cada dato. calificacion trae la nota de cada anuncio (subir, dejar, mejorar, apagar, faltan_datos) con pedidos de hace 10 a 60 días: son consejos. Un mes con guías abiertas todavía cambia. pauta null = no hay gasto cargado, no significa cero. TikTok y Google salen en redes solo cuando estén conectadas.',
   campos: {
     desde: { type: 'string', description: 'Primer día, AAAA-MM-DD (hora de Colombia).' }, hasta: { type: 'string', description: 'Último día incluido, AAAA-MM-DD. Máximo un año.' },
   },

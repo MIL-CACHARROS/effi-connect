@@ -65,3 +65,7 @@ verify_jwt = false
 # pedidos-anuncio valida ella misma el token del cron.
 [functions.pedidos-anuncio]
 verify_jwt = false
+
+# pedidos-documentos valida ella misma el token del cron.
+[functions.pedidos-documentos]
+verify_jwt = false

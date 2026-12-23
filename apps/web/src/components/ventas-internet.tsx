@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { diaCorto, dinero, entero, haceCuanto, pct } from "@/lib/formato";
 import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
+import { CalificarAnuncios } from "@/components/calificar-anuncios";
+import { PedidosGanancia, type DatosPedidos } from "@/components/pedidos-ganancia";
 
 type AnuncioV = { anuncio_id: string; anuncio: string | null; campana: string | null; gasto: number | null; chats: number | null; pedidos: number; entregados: number; devueltos: number; venta: number; queda: number | null; falta_costo: boolean };
 type ProductoV = { producto: string; costo_unidad: number | null; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; cobros: number; costo: number | null; pauta: number; queda: number | null };
@@ -18,32 +20,33 @@ export type DatosInternet = {
 };
 type Clientes = { total: number; repiten: number; devolvieron: number; filas: { telefono: string | null; nombre: string; ciudad: string | null; pedidos: number; entregados: number; devueltos: number; compras: number; ultimo: string }[] };
 
-const VISTAS = [["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"], ["lucidsales", "Lucid Sales"]] as const;
+const VISTAS = [["pedidos", "Todo junto"], ["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"], ["lucidsales", "Lucid Sales"]] as const;
 const CORTES = [["mes", "Por mes"], ["producto", "Por producto"], ["ciudad", "Por ciudad"], ["transportadora", "Por transportadora"]] as const;
 const D = ({ children, fuerte, rojo }: { children: ReactNode; fuerte?: boolean; rojo?: boolean }) =>
   <td className={`text-right num ${fuerte ? "font-semibold" : ""} ${rojo ? "text-red" : ""}`}>{children}</td>;
 const T = ({ children }: { children: ReactNode }) => <th className="text-right">{children}</th>;
 
-export function VentasInternet({ datos }: { datos: DatosInternet }) {
-  const [vista, setVista] = useState<(typeof VISTAS)[number][0]>("anuncios");
+export function VentasInternet({ datos, pedidos, desde, hasta }: { datos: DatosInternet; pedidos: DatosPedidos | null; desde: string; hasta: string }) {
+  const [vista, setVista] = useState<(typeof VISTAS)[number][0]>(pedidos ? "pedidos" : "anuncios");
   const r = datos.resumen, plata = (v: unknown) => dinero(v, datos.cuenta);
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
-        <Kpi etiqueta="Entregados" valor={entero(r.entregados)} nota={`de ${entero(r.pedidos)} pedidos con guía`} acento />
-        <Kpi etiqueta="Venta neta" valor={plata(r.venta)} nota="Solo lo entregado, sin devoluciones" />
-        <Kpi etiqueta="Pauta" valor={r.pauta == null ? "Sin datos" : plata(r.pauta)}
-          nota={r.pauta == null ? <Link href="/configuracion" className="underline">Conecta Facebook en Configuración</Link> : `${plata(r.pauta_sin_pedidos)} en anuncios que no trajeron pedidos`} />
-        <Kpi etiqueta="Devoluciones" valor={pct(r.entregados + r.devueltos ? r.devueltos / (r.entregados + r.devueltos) : null, 0)}
-          nota={`${entero(r.devueltos)} devueltos · te costaron ${plata(r.costo_devoluciones)} en transportadora`} />
-      </div>
       <div role="tablist" className="flex flex-wrap gap-2 mb-3">
         {VISTAS.map(([id, nombre]) => (
           <button key={id} type="button" role="tab" aria-selected={vista === id} onClick={() => setVista(id)}
             className={`rounded-full px-4 py-2 text-sm font-semibold ${vista === id ? "btn-primary text-white" : "border border-line text-muted hover:text-text"}`}>{nombre}</button>
         ))}
       </div>
-      {vista === "anuncios" && <Anuncios datos={datos} plata={plata} />}
+      {vista !== "pedidos" && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+        <Kpi etiqueta="Entregados" valor={entero(r.entregados)} nota={`de ${entero(r.pedidos)} pedidos con guía`} acento />
+        <Kpi etiqueta="Venta neta" valor={plata(r.venta)} nota="Solo lo entregado, sin devoluciones" />
+        <Kpi etiqueta="Pauta" valor={r.pauta == null ? "Sin datos" : plata(r.pauta)}
+          nota={r.pauta == null ? <Link href="/configuracion" className="underline">Conecta Facebook en Configuración</Link> : `${plata(r.pauta_sin_pedidos)} en anuncios que no trajeron pedidos`} />
+        <Kpi etiqueta="Devoluciones" valor={pct(r.entregados + r.devueltos ? r.devueltos / (r.entregados + r.devueltos) : null, 0)}
+          nota={`${entero(r.devueltos)} devueltos · te costaron ${plata(r.costo_devoluciones)} en transportadora`} />
+      </div>}
+      {vista === "pedidos" && (pedidos ? <PedidosGanancia key={`${desde}${hasta}`} inicial={pedidos} desde={desde} hasta={hasta} /> : <Vacio>No pude cargar los pedidos. Recarga la página.</Vacio>)}
+      {vista === "anuncios" && <><CalificarAnuncios cuenta={datos.cuenta} /><Anuncios datos={datos} plata={plata} /></>}
       {vista === "productos" && <Productos filas={datos.productos} plata={plata} />}
       {vista === "devoluciones" && <Devoluciones filas={datos.devoluciones} plata={plata} />}
       {vista === "clientes" && <ClientesInternet plata={plata} />}

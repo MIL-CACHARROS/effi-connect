@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { dinero, entero, haceCuanto, pct } from "@/lib/formato";
 import { Mascota } from "./mascota";
+import { GananciaCorta, type GananciaLista } from "./pedidos-ganancia";
 
 // 🤖 Asistente del negocio (dentro de la pestaña flotante): metas del mes (empresa, sucursal, categoría, marca), lo que se debe a proveedores y avisos
 // del día. Las cifras son los indicadores que Effi ya calcula (función asistente, cada 30 min).
@@ -34,6 +35,7 @@ export function useAsistente(activo: boolean, abierto: boolean) {
   const [cuentas, setCuentas] = useState<Cuenta[] | null>(null);
   const [cuenta, setCuenta] = useState<string | null>(null);
   const [resumen, setResumen] = useState<ResumenAsistente | null>(null);
+  const [ganancia, setGanancia] = useState<GananciaLista>(null);
   const cargar = useCallback(async () => {
     if (!activo || document.visibilityState === "hidden") return;
     const sb = createClient();
@@ -46,18 +48,19 @@ export function useAsistente(activo: boolean, abierto: boolean) {
     const c = cuenta ?? lista[0]?.cuenta;
     if (!c) return;
     if (!cuenta) setCuenta(c);
-    const { data } = await sb.rpc("asis_resumen", { p_cuenta: c });
+    const [{ data }, g] = await Promise.all([sb.rpc("asis_resumen", { p_cuenta: c }), sb.rpc("app_ganancia_lista")]);
     setResumen((data as ResumenAsistente | null) ?? null);
+    if (!g.error) setGanancia(g.data as GananciaLista); // solo el dueño; a los demás les llega vacío
   }, [activo, cuentas, cuenta]);
   useEffect(() => {
     cargar();
     const t = setInterval(cargar, abierto ? 60_000 : 300_000);
     return () => clearInterval(t);
   }, [abierto, cargar]);
-  return { cuentas, cuenta, setCuenta: (c: string) => { setResumen(null); setCuenta(c); }, resumen, recargar: cargar };
+  return { cuentas, cuenta, setCuenta: (c: string) => { setResumen(null); setCuenta(c); }, resumen, ganancia, recargar: cargar };
 }
 
-export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerrar }: ReturnType<typeof useAsistente> & { cerrar: () => void }) {
+export function Asistente({ cuentas, cuenta, setCuenta, resumen, ganancia, recargar, cerrar }: ReturnType<typeof useAsistente> & { cerrar: () => void }) {
   if (!cuentas) return <Cargando />;
   if (!cuentas.length) return <p className="py-6 text-center text-sm text-muted">No tienes tiendas con el asistente.</p>;
   return (
@@ -67,6 +70,7 @@ export function Asistente({ cuentas, cuenta, setCuenta, resumen, recargar, cerra
           {cuentas.map((c) => <option key={c.cuenta} value={c.cuenta}>{c.nombre}</option>)}
         </select>
       )}
+      {ganancia && <GananciaCorta lista={ganancia} cerrar={cerrar} />}
       {!resumen ? <Cargando /> : !Object.keys(resumen.bloques).length ? (
         <div className="card flex items-center gap-3 p-3 text-sm text-muted"><Mascota estado="esperando" alto={56} /><p>Estoy trayendo las cifras de Effi por primera vez. Vuelve en unos minutos.</p></div>
       ) : (
