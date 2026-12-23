@@ -62,3 +62,6 @@ verify_jwt = false
 [functions.trm-diaria]
 verify_jwt = false
 
+# pedidos-anuncio valida ella misma el token del cron.
+[functions.pedidos-anuncio]
+verify_jwt = false

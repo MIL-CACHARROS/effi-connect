@@ -1032,6 +1032,60 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.app_config_guardar_meta('')`));
     expect((await estado(dueno)).token).toBe(false);
   });
+  it('ventas por internet: cruza anuncio, guía, costo y pauta; clientes solo para el dueño', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const otro = '00000000-0000-0000-0000-000000000002';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'sin@example.com') on conflict (id) do nothing", [dueno, otro]);
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, tz_offset_min) values ('WEB_CO', 'Web', 'tienda', 'CO', 'COP', 31, -300);
+      insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, valor_recaudo, recaudo, vigente, contenido, nombre_ciudad_destinatario, nombre_transportadora, nombre_destinatario, telefonos_destinatario) values
+        ('WEB_CO', 1, 5, 1, 'w0001', '2026-09-03 15:00Z', 4, 100000, true, true, '1 * Olla Uno.', 'Cali', 'Rápida', 'Ana Prueba', '+57 300 000 0001'),
+        ('WEB_CO', 1, 5, 2, 'w0002', '2026-09-04 15:00Z', 5, 100000, true, true, '1 * OLLA  UNO.', 'Cali', 'Rápida', 'Ana P', '3000000001'),
+        ('WEB_CO', 1, 5, 3, 'w0003', '2026-09-05 15:00Z', 4, 60000, true, true, '2 * Vaso.', 'Tunja', 'Lenta', 'Beto Prueba', '3000000002'),
+        ('WEB_CO', 1, 5, 4, 'w0004', '2026-09-06 15:00Z', 2, 60000, true, true, '1 * Vaso.', 'Tunja', 'Lenta', 'Caro Prueba', '3000000003');
+      insert into public.effi_wallet (cuenta, id, guia_inicial, t_movimiento, valor, vigente) values ('WEB_CO', 900001, 'w0001', 7, -10000, true), ('WEB_CO', 900002, 'w0002', 7, -10000, true), ('WEB_CO', 900003, 'w0002', 9, -8000, true);
+      refresh materialized view public.effi_mv_guia_wallet;
+      insert into public.meta_cuentas_ads (id, nombre) values ('88', 'AdsWeb');`);
+    await db.query(`select public.meta_guardar_anuncios($1::jsonb, '88', '2026-09-01', '2026-09-30')`, [JSON.stringify([
+      { fecha: '2026-09-03', anuncio_id: '111111111', anuncio: 'Olla video', gasto_cop: 20000, chats: 9 }, { fecha: '2026-09-03', anuncio_id: '222222222', anuncio: 'Sin ventas', gasto_cop: 5000, chats: 1 }])]);
+    await db.query(`select public.lucid_anotar_contactos($1::jsonb)`, [JSON.stringify([
+      { contacto_id: '1', pedido_en: '2026-09-03T00:00:00Z' }, { contacto_id: '1', pedido_en: '2026-09-01T00:00:00Z' }, { contacto_id: '2', pedido_en: '2026-09-04T00:00:00Z' }, { contacto_id: '3', pedido_en: null }, { contacto_id: 'x/y' }])]);
+    const cola = async () => (await db.query<{ c: string }>(`select * from public.lucid_por_revisar(50) c`)).rows.map((r) => r.c).sort();
+    expect(await cola()).toEqual(['1', '2', '3']);
+    await db.query(`select public.lucid_guardar_pedidos($1::jsonb)`, [JSON.stringify([
+      { contacto_id: '1', guia: 'w0001', anuncio_id: '111111111' }, { contacto_id: '2', guia: 'w0002', anuncio_id: '111111111' }, { contacto_id: '3', guia: 'w0003', anuncio_id: '' }])]);
+    expect(await cola()).toEqual([]);
+
+    const ver = async () => (await db.query<{ d: any }>(`select public.ventas_internet('WEB_CO', '2026-09-01', '2026-09-30') d`)).rows[0]!.d;
+    let v = await ver();
+    expect(v.resumen).toMatchObject({ pedidos: 4, entregados: 2, devueltos: 1, venta: 160000, costo_devoluciones: 18000, con_anuncio: 2, sin_anuncio: 1, fuera_de_lucid: 1, pauta: 25000, pauta_sin_pedidos: 5000 });
+    expect(v.anuncios[0]).toMatchObject({ anuncio: 'Olla video', gasto: 20000, pedidos: 2, entregados: 1, devueltos: 1, venta: 100000, queda: null, falta_costo: true });
+    expect(v.anuncios[1]).toMatchObject({ anuncio: 'Sin ventas', pedidos: 0, queda: -5000 });
+    await db.exec(`insert into public.app_costos_producto (cuenta, producto, costo) values ('WEB_CO', 'OLLA UNO', 40000)`);
+    v = await ver();
+    expect(v.anuncios[0].queda).toBe(100000 - 28000 - 40000 - 20000);
+    expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ pedidos: 2, unidades: 1, costo: 40000, pauta: 20000, queda: 12000 });
+    expect(v.productos.find((p: any) => p.producto === 'VASO')).toMatchObject({ unidades: 2, queda: null });
+    expect(v.devoluciones.find((d: any) => d.corte === 'ciudad' && d.nombre === 'Cali')).toMatchObject({ devueltos: 1, pct: 0.5, costo: 18000 });
+    expect(v.devoluciones.find((d: any) => d.corte === 'mes')).toMatchObject({ nombre: '2026-09', pedidos: 4 });
+
+    await db.exec(`update public.effi_guias set fecha_trans = now() - interval '1 day' where cuenta = 'WEB_CO'`); // es la tienda con más guías recientes
+    await db.exec(`update public.effi_accounts set recibe_meta = (slug = 'WEB_CO') where pais = 'CO' and tipo = 'tienda'`);
+    const clientes = (q: string, b: string) => como(q, () => db.query<{ d: any }>(`select public.app_clientes_internet($1) d`, [b])).then((r) => r.rows[0]!.d);
+    expect(await clientes(dueno, '')).toMatchObject({ total: 3, devolvieron: 1 });
+    expect((await clientes(dueno, 'ana')).filas).toMatchObject([{ telefono: '3000000001', pedidos: 2, entregados: 1, devueltos: 1, compras: 100000 }]);
+    expect(await clientes(otro, '')).toBeNull();
+    const pantalla = (q: string) => como(q, () => db.query<{ d: any }>(`select public.app_ventas_internet('2020-01-01', '2030-01-01') d`)).then((r) => r.rows[0]!.d);
+    expect((await pantalla(dueno)).cuenta).toBe('WEB_CO');
+    expect(await pantalla(otro)).toBeNull();
+    await expect(como(otro, () => db.query(`select public.app_guardar_costo_producto('Vaso', 1)`))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.app_guardar_costo_producto(' vaso ', 9000)`));
+    expect((await db.query(`select costo::int c from public.app_costos_producto where producto = 'VASO'`)).rows).toEqual([{ c: 9000 }]);
+    for (const f of [`ventas_internet('WEB_CO', '2026-09-01', '2026-09-30')`, `lucid_llave()`]) {
+      await expect(como(dueno, () => db.query(`select public.${f}`))).rejects.toThrow(/permission denied/);
+    }
+    expect((await como(dueno, () => db.query(`select * from public.lucid_pedidos`))).rows).toEqual([]);
+    expect(JSON.stringify((await db.query(`select public.pauta_para_conector('2020-01-01', '2030-01-01')`)).rows)).not.toMatch(/Ana P|300000000/);
+  });
   it('inventario: agotados, reposición y categorías solo para quien tiene el módulo; las ventas las escribe el servidor', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const otro = '00000000-0000-0000-0000-000000000002';
