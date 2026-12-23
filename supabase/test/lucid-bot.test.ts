@@ -10,8 +10,8 @@ describe('conector de Lucid Bot', () => {
     expect((await pedir('initialize', { protocolVersion: '2025-06-18' })).result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'lucid-bot' } });
     expect((await pedir('initialize', { protocolVersion: 'otra' })).result.protocolVersion).toBe('2025-11-25');
     const { tools } = (await pedir('tools/list')).result;
-    expect(tools).toHaveLength(HERRAMIENTAS.length + 1);
-    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tools).toHaveLength(HERRAMIENTAS.length + 3);
+    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: t.name !== 'guardar_lucid_sales', destructiveHint: false });
     expect(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, null)).toBeNull();
     expect((await atender([], null))!.error.code).toBe(-32600);
     expect((await pedir('resources/list')).error.code).toBe(-32601);
@@ -47,6 +47,22 @@ describe('conector de Lucid Bot', () => {
     const mal = (await ver({ desde: '2026-10-01', hasta: '2026-10-02' }, async () => { throw new Error('secreto'); })).result;
     expect(mal.isError).toBe(true);
     expect(mal.content[0].text).not.toContain('secreto');
+  });
+  it('guarda Lucid Sales solo si las cifras cuadran', async () => {
+    const guardado: any[] = [];
+    const sales = { ver: async () => guardado, guardar: async (mes: string, datos: unknown) => { guardado.push({ mes, datos }); } };
+    const usar2 = async (name: string, args: unknown) =>
+      ((await atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, null, null, sales)) as any).result;
+    const fila = { campana: null, conjunto: null, anuncio: 'A1', producto: 'Vaso', mensajes: 5, pedidos: 2, ventas: 200, clics: 9, inversion: 50, telefono: '300' };
+    const mes = { mes: '2026-12', ventas: 200, pedidos: 2, inversion: 50, mensajes: 5, confirmados: 2, cancelados: 0, por_confirmar: 0, en_transito: 1, en_novedad: 0, entregados: 1, devueltos: 0, anuncios: [fila] };
+    for (const malo of [{ pedidos: 3 }, { ventas: 900 }, { inversion: '50' }, { mes: '2026-13' }, { anuncios: null }]) {
+      expect((await usar2('guardar_lucid_sales', { ...mes, ...malo })).isError).toBe(true);
+    }
+    expect(guardado).toEqual([]);
+    expect((await usar2('guardar_lucid_sales', mes)).isError).toBe(false);
+    expect(guardado[0].mes).toBe('2026-12-01');
+    expect(JSON.stringify(guardado)).not.toContain('telefono'); // solo pasan los campos conocidos
+    expect(JSON.parse((await usar2('ver_lucid_sales', {})).content[0].text)).toHaveLength(1);
   });
   it('explica los fallos con palabras sencillas', async () => {
     expect((await usar('cuenta', {}, null)).result.content[0].text).toContain('Falta pegar la API key');
