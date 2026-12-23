@@ -11,7 +11,7 @@ describe('conector de Lucid Bot', () => {
     expect((await pedir('initialize', { protocolVersion: 'otra' })).result.protocolVersion).toBe('2025-11-25');
     const { tools } = (await pedir('tools/list')).result;
     expect(tools).toHaveLength(HERRAMIENTAS.length + 3);
-    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: t.name !== 'guardar_lucid_sales', destructiveHint: false });
+    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: t.name !== 'guardar_lucid_sales', destructiveHint: t.name === 'guardar_lucid_sales' });
     expect(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, null)).toBeNull();
     expect((await atender([], null))!.error.code).toBe(-32600);
     expect((await pedir('resources/list')).error.code).toBe(-32601);

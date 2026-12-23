@@ -157,7 +157,7 @@ const VER_SALES = {
 const GUARDAR_SALES = {
   nombre: 'guardar_lucid_sales', titulo: 'Guardar Lucid Sales en el panel',
   descripcion: 'Guarda en el panel lo que muestra Lucid Sales en un mes (pantallas Dashboard LucidSales y Facebook Ads Mensajes, con el mismo mes completo). '
-    + 'Si el mes ya estaba, se muestra la lectura nueva y la anterior se conserva. No cambia nada en Lucid Sales. Usa solo cifras leídas en la pantalla: si los anuncios no suman el total, no se guarda.',
+    + 'Si el mes ya estaba, la lectura nueva reemplaza a la anterior de ese mes; los demás meses no se tocan. No cambia nada en Lucid Sales. Usa solo cifras leídas en la pantalla: si los anuncios no suman el total, no se guarda.',
   campos: CAMPOS, obligatorios: OBLIGATORIOS,
 };
 
@@ -220,7 +220,7 @@ export async function atender(m: any, leer: Leer | null, pauta: LeerPauta | null
         tools: [...HERRAMIENTAS, PAUTA, VER_SALES, GUARDAR_SALES].map((h: Pick<Herramienta, 'nombre' | 'titulo' | 'descripcion' | 'campos' | 'obligatorios'>) => ({
           name: h.nombre, title: h.titulo, description: h.descripcion,
           inputSchema: { type: 'object', properties: h.campos ?? {}, required: h.obligatorios ?? [], additionalProperties: false },
-          annotations: { title: h.titulo, readOnlyHint: h.nombre !== GUARDAR_SALES.nombre, destructiveHint: false, openWorldHint: true },
+          annotations: { title: h.titulo, readOnlyHint: h.nombre !== GUARDAR_SALES.nombre, destructiveHint: h.nombre === GUARDAR_SALES.nombre, openWorldHint: true },
         })),
       });
     case 'tools/call': {
