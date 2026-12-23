@@ -127,8 +127,8 @@ export const HERRAMIENTAS: Herramienta[] = [
 // No sale de Lucid Bot sino del panel (gasto de Meta y guías de Effi): no lleva rutas y funciona sin la llave de Lucid Bot.
 const PAUTA = {
   nombre: 'pauta_y_venta_neta', titulo: 'Ver pauta contra venta neta',
-  descripcion: 'Gasto en Facebook e Instagram contra la venta entregada en Effi, por mes (despachadas, entregadas, devueltas, abiertas, venta_neta, cobros de la transportadora, pauta, pauta_por_entregado) y por anuncio (gasto, chats, costo por chat). '
-    + '"queda" es ANTES del costo del producto. Un mes con guías abiertas todavía cambia. pauta null = no hay gasto cargado, no significa cero. No incluye TikTok ni Google.',
+  descripcion: 'Gasto en Facebook e Instagram contra la venta entregada en Effi, por mes (despachadas, entregadas, devueltas, abiertas, venta_neta, cobros de la transportadora, pauta, pauta_por_entregado), y en ventas_internet por anuncio, por producto y devoluciones por mes, producto, ciudad y transportadora. '
+    + '"queda" en por_mes es ANTES del costo del producto; en ventas_internet ya lo resta, y es null si falta el costo o la pauta. Un mes con guías abiertas todavía cambia. pauta null = no hay gasto cargado, no significa cero. No incluye TikTok ni Google.',
   campos: {
     desde: { type: 'string', description: 'Primer día, AAAA-MM-DD (hora de Colombia).' }, hasta: { type: 'string', description: 'Último día incluido, AAAA-MM-DD. Máximo un año.' },
   },
