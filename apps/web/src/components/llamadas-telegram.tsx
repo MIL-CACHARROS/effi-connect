@@ -15,7 +15,10 @@ type Estado = {
 const AVISOS = [
   { id: "ventas", nombre: "Ventas bajitas" }, { id: "envios", nombre: "Envíos por atender" },
   { id: "agotado", nombre: "Agotados que se venden mucho" }, { id: "informe", nombre: "El informe no salió" },
+  { id: "pagos", nombre: "Pagos que se vencen" }, { id: "cartera", nombre: "Cartera vencida" }, { id: "cajas", nombre: "Cajas sin cerrar" },
 ];
+// Al marcar a alguien nuevo empiezan solo los avisos sin plata; los que traen cifras los marca el dueño.
+const INICIALES = ["envios", "agotado", "informe"];
 const CAMPO = "min-w-0 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 disabled:opacity-50";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
 
@@ -55,7 +58,7 @@ export function LlamadasTelegram() {
   return (
     <section id="llamadas" className="card p-4 sm:p-5 scroll-mt-24">
       <h2 className="font-display text-lg font-semibold flex items-center gap-2"><PhoneCall size={18} /> Llamadas de alerta {estado && (estado.activo ? <span className="text-sm text-green">· encendidas ✓</span> : <span className="text-sm text-amber">· apagadas</span>)}</h2>
-      <p className="text-xs text-muted mt-0.5">Timbra por Telegram, a ti y a quien elijas, cuando pasa algo serio, y tu bot manda una nota de voz con el detalle escrito. La llamada es solo un timbre: por ahora CallMeBot no siempre deja contestar. Máximo 5 al día, de 8 a. m. a 8 p. m. No hay que descargar nada.</p>
+      <p className="text-xs text-muted mt-0.5">Timbra por Telegram, a ti y a quien elijas, cuando pasa algo serio, y tu bot manda una nota de voz con el detalle escrito. La llamada es solo un timbre: por ahora CallMeBot no siempre deja contestar. Máximo 5 al día por persona, de 8 a. m. a 8 p. m. No hay que descargar nada.</p>
       {!estado ? !aviso && <p className="mt-3 text-sm text-muted">Revisando…</p> : !estado.clave ? <p className="mt-3 text-sm text-amber">Primero guarda la clave del bot en «Informe diario por Telegram», aquí arriba.</p> : (
         <div className="mt-4 space-y-5 text-sm">
           <div className="space-y-1">
@@ -64,7 +67,7 @@ export function LlamadasTelegram() {
           </div>
           <div className="space-y-2">
             <p className="font-medium">2. A quién se llama</p>
-            <p className="text-xs text-muted">Marca a quién se llama y de qué se le avisa. El usuario de cada una está en Telegram → Ajustes y empieza por @. También le llega por escrito el detalle de lo que tenga marcado; «Ventas bajitas» trae cifras. Máximo 5 personas.</p>
+            <p className="text-xs text-muted">Marca a quién se llama y de qué se le avisa. El usuario de cada una está en Telegram → Ajustes y empieza por @. También le llega por escrito el detalle de lo que tenga marcado; «Ventas bajitas», «Pagos que se vencen» y «Cartera vencida» traen cifras. Máximo 15 personas.</p>
             {!estado.personas.length && <p className="text-xs text-amber">Todavía no hay nadie. Que cada persona abra el bot del informe y toque Iniciar; después pulsa «Buscar» aquí arriba y recarga la página.</p>}
             {estado.personas.map((p) => (
               <Fila key={`${p.id}${p.usuario}`} persona={p} espera={espera} llamando={ocupado === p.id} onProbar={() => probar(p)}
@@ -83,10 +86,10 @@ export function LlamadasTelegram() {
             <p className="text-xs text-muted">CallMeBot es gratis y a veces está saturado: en ese caso una alerta se intenta hasta 3 veces más durante la hora siguiente. La nota de voz y el detalle no dependen de CallMeBot: salen de tu bot.</p>
             <p className="text-xs text-muted">Si no timbra, esa persona debe revisar en Telegram → Ajustes → Privacidad → Llamadas que CallMeBot la pueda llamar.</p>
           </div>
-          <p className="text-xs text-muted"><b>Llama si:</b> el informe no salió, hay muchos envíos por atender, se agotó algo que se vende mucho o, después de las 5 p. m., las ventas van a menos del 40% del mismo día de la semana pasada.</p>
+          <p className="text-xs text-muted"><b>Llama si:</b> el informe no salió, hay muchos envíos por atender, se agotó algo que se vende mucho o, después de las 5 p. m., las ventas van a menos del 40% del mismo día de la semana pasada. Para contabilidad: si esta semana se vencen pagos a proveedores o hay clientes que deben hace más de 90 días (una vez por semana), y si hay cajas abiertas hace más de un día (una vez al día). Los timbres salen de a uno: con varias personas pueden tardar unos minutos.</p>
           {estado.ultimas.length > 0 && (
             <ul className="space-y-1 text-xs">
-              {estado.ultimas.map((u) => <li key={u.cuando} className={`break-words ${u.ok ? "text-green" : "text-red"}`}>{new Date(u.cuando).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}{u.prueba ? " (prueba)" : ""}: {u.ok ? "pedido recibido" : ""}{u.mensaje && <span className={u.ok ? "text-muted" : ""}>{u.ok ? ". Respuesta: " : ""}{u.mensaje}</span>}</li>)}
+              {estado.ultimas.map((u) => <li key={u.cuando} className={`break-words ${u.ok ? "text-green" : u.mensaje?.startsWith("En fila") ? "text-muted" : "text-red"}`}>{new Date(u.cuando).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}{u.prueba ? " (prueba)" : ""}: {u.ok ? "pedido recibido" : ""}{u.mensaje && <span className={u.ok ? "text-muted" : ""}>{u.ok ? ". Respuesta: " : ""}{u.mensaje}</span>}</li>)}
             </ul>
           )}
         </div>
@@ -103,9 +106,9 @@ function Fila({ persona, espera, llamando, onGuardar, onProbar }: { persona: Per
   return (
     <div className="rounded-xl border border-line p-3 space-y-3">
       <label className="flex items-center gap-2 font-semibold">
-        <input type="checkbox" className="size-4 shrink-0" checked={activa} disabled={espera || (!activa && !u)} onChange={() => onGuardar(u, activa ? [] : AVISOS.map((a) => a.id))} /> <span className="truncate">Llamar a {persona.titulo}</span>
+        <input type="checkbox" className="size-4 shrink-0" checked={activa} disabled={espera || (!activa && !u)} onChange={() => onGuardar(u, activa ? [] : INICIALES)} /> <span className="truncate">Llamar a {persona.titulo}</span>
       </label>
-      <form className="flex flex-wrap items-center gap-2 pl-6" onSubmit={(e) => { e.preventDefault(); onGuardar(u, activa ? persona.avisos : AVISOS.map((a) => a.id)); }}>
+      <form className="flex flex-wrap items-center gap-2 pl-6" onSubmit={(e) => { e.preventDefault(); onGuardar(u, activa ? persona.avisos : INICIALES); }}>
         <input value={usuario} disabled={espera} placeholder="@usuario" autoCapitalize="none" autoCorrect="off" aria-label={`Usuario de Telegram de ${persona.titulo}`} onChange={(e) => setUsuario(e.target.value)} className={`${CAMPO} w-full sm:w-60`} />
         {activa && u !== persona.usuario && <button type="submit" disabled={espera || !u} className={BOTON}>Guardar usuario</button>}
       </form>

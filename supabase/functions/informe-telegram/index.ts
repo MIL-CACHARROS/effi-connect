@@ -9,7 +9,7 @@
 //     { accion: "llamar", persona } → hace ya una llamada de prueba a esa persona (ver llamadas.ts).
 //   Con la cabecera x-sync-token (cron cada hora):
 //     { accion: "llamadas" }        → revisa si pasó algo serio y, si pasó, llama.
-//     { accion: "reintentar" }      → cada 10 minutos: repite las llamadas que CallMeBot se saltó por estar saturado.
+//     { accion: "fila" }            → hace los timbres que esperan turno, de a uno (cada minuto, solo si hay).
 //     { accion: "cron" }            → anota personas y grupos nuevos y envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
 //
 // GET /functions/v1/informe-telegram/<id>.mp3 → audio de una llamada, para que CallMeBot lo reproduzca. Solo trae la frase, sin cifras.
@@ -23,7 +23,7 @@
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { crearVoz, hablar } from './voz.ts';
-import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, MAX_INTENTOS, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
+import { detalle, direccion, enHorario, falta, frase, FRASE_PRUEBA, leerRespuesta, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -319,9 +319,9 @@ async function cron() {
 // ───────── Llamadas ─────────
 // El usuario va en la dirección: ningún error de red se registra ni se devuelve tal cual.
 // Primero lo que se oye y se lee por el bot propio; el timbre va de último: CallMeBot puede estar saturado o no dejar contestar.
-async function timbrar(clave: string, personas: { usuario: string; chat_id: number }[], frase_: string, detalle_: string | null, fila: { cuenta: string | null; fecha: string; claves: string[]; tanda?: string }): Promise<{ ok: boolean; mensaje: string; sin_voz?: string; voz_enviada: boolean }> {
+async function timbrar(clave: string, personas: { usuario: string; chat_id: number }[], frase_: string, detalle_: string | null, aviso: { cuenta: string | null; fecha: string; claves: string[]; tanda?: string }): Promise<{ ok: boolean; mensaje: string; sin_voz?: string; voz_enviada: boolean }> {
   const id = crypto.randomUUID();
-  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, texto: frase_, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
+  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...aviso, usuarios: personas.map((p) => p.usuario), texto: frase_, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
   let voz: { audio: Blob; segundos: number } | null = null, sin_voz: string | undefined;
   try {
     const llave = await rpc('tg_gemini', {});
@@ -349,40 +349,35 @@ async function timbrar(clave: string, personas: { usuario: string; chat_id: numb
       await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ audio: btoa(bin) }) });
     } catch (e) { voz = null; console.error('guardar audio', texto(e)); }
   }
-  const { pendientes, ...r } = await marcar(personas.map((p) => p.usuario), frase_, voz && id);
-  // Una prueba no se reintenta sola: timbraría cuando ya nadie la espera.
-  await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ ...r, pendientes: fila.cuenta ? pendientes : [] }) });
-  return { ...r, sin_voz, voz_enviada: !sin_voz };
-}
-
-async function marcar(usuarios: string[], frase_: string, audioId: string | null): Promise<{ ok: boolean; mensaje: string; pendientes: string[] }> {
-  const rs = await Promise.all(usuarios.map(async (usuario) => {
-    try {
-      const res = await fetch(direccion(usuario, frase_, audioId && `${SUPABASE_URL}/functions/v1/informe-telegram/${audioId}.mp3`), { signal: AbortSignal.timeout(50_000) });
-      return { usuario, ...leerRespuesta(res.status, await res.text()) };
-    } catch { return { usuario, ok: false, saturado: false, mensaje: 'CallMeBot no confirmó la llamada a tiempo. Si no timbró, intenta otra vez en unos minutos.' }; }
-  }));
-  const malas = rs.filter((x) => !x.ok);
-  return { ok: !malas.length, mensaje: (malas.length ? malas : rs).map((x) => `${x.usuario}: ${x.mensaje}`).join(' · '), pendientes: rs.filter((x) => x.saturado).map((x) => x.usuario) };
-}
-
-// Vuelve a llamar a quienes la saturación dejó por fuera. No gasta otra de las llamadas del día ni repite el detalle escrito.
-async function reintentar() {
-  const [[a], personas, cuentas] = await Promise.all([sb('tg_llamadas_ajustes?select=activo'), sb('tg_llamadas_personas?select=usuario') as Promise<{ usuario: string }[]>, cuentasTienda()]);
-  if (!a?.activo) return { omitido: 'apagado' };
-  const desde = new Date(Date.now() - 3_600_000).toISOString();
-  const filas: D[] = await sb(`tg_llamadas?cuenta=not.is.null&pendientes=neq.{}&intentos=lt.${MAX_INTENTOS}&creado_en=gt.${desde}&select=id,cuenta,texto,pendientes,intentos,tiene_audio:audio&order=creado_en`);
-  const resumen: Record<string, string> = {};
-  for (const f of filas) {
-    const c = cuentas.find((x) => x.slug === f.cuenta), siguen = (f.pendientes as string[]).filter((u) => personas.some((p) => p.usuario === u));
-    if (!c || !f.texto || !siguen.length || !enHorario(Number(horaLocal(c).slice(11, 13)))) continue;
-    // Se anota antes de llamar: si algo se corta, no queda llamando sin fin.
-    await sb(`tg_llamadas?id=eq.${f.id}`, { method: 'PATCH', body: JSON.stringify({ intentos: f.intentos + 1, pendientes: [] }) });
-    const r = await marcar(siguen, f.texto, f.tiene_audio ? f.id : null);
-    await sb(`tg_llamadas?id=eq.${f.id}`, { method: 'PATCH', body: JSON.stringify(r) });
-    resumen[f.id] = r.ok ? 'llamada hecha' : 'falló';
+  if (aviso.cuenta) { // una alerta: el timbre queda en fila (ver `fila`)
+    await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ por_llamar: personas.map((p) => p.usuario), mensaje: 'En fila para timbrar' }) });
+    return { ok: true, mensaje: 'En fila', sin_voz, voz_enviada: !sin_voz };
   }
-  return resumen;
+  // Una prueba timbra de una vez y no se reintenta: sonaría cuando ya nadie la espera.
+  const usuario = personas[0]!.usuario, { r } = await marcar(usuario, frase_, voz && id), mensaje = `${usuario}: ${r.mensaje}`;
+  await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ ok: r.ok, mensaje }) });
+  return { ok: r.ok, mensaje, sin_voz, voz_enviada: !sin_voz };
+}
+
+async function marcar(usuario: string, frase_: string, audioId: string | null): Promise<{ r: { ok: boolean; mensaje: string; saturado: boolean } }> {
+  try {
+    const res = await fetch(direccion(usuario, frase_, audioId && `${SUPABASE_URL}/functions/v1/informe-telegram/${audioId}.mp3`), { signal: AbortSignal.timeout(50_000) });
+    return { r: leerRespuesta(res.status, await res.text()) };
+  } catch { return { r: { ok: false, saturado: false, mensaje: 'CallMeBot no confirmó la llamada a tiempo. Si no timbró, intenta otra vez en unos minutos.' } }; }
+}
+
+// Fila de timbres: de a uno, hasta que se acabe la fila o el tiempo de la función. Lo que falte sigue al minuto siguiente.
+async function fila() {
+  const limite = Date.now() + 80_000;
+  let hechos = 0;
+  while (Date.now() < limite) {
+    const [t] = await rpc('tg_llamada_tomar', {}) as { id: string; usuario: string; texto: string | null; tiene_audio: boolean }[];
+    if (!t) break;
+    const { r } = await marcar(t.usuario, t.texto ?? FRASE_PRUEBA, t.tiene_audio ? t.id : null);
+    await rpc('tg_llamada_resultado', { p_id: t.id, p_usuario: t.usuario, p_ok: r.ok, p_saturado: r.saturado, p_mensaje: r.mensaje });
+    hechos++;
+  }
+  return { hechos };
 }
 
 async function audioLlamada(id: string): Promise<Response> {
@@ -396,31 +391,35 @@ async function llamadas() {
   if (!a?.activo || !personas.length || !clave) return { omitido: 'apagado' };
   const [cuentas, keys] = await Promise.all([cuentasTienda(), llaves()]);
   const resumen: Record<string, string> = {};
-  for (const c of cuentas) { // una tras otra: el tope del día es entre todas
+  for (const c of cuentas) { // una tras otra: el tope del día de cada persona es entre todas
     const local = horaLocal(c), hoy = local.slice(0, 10), hora = Number(local.slice(11, 13));
     if (!enHorario(hora)) continue;
     await sb(`tg_llamadas?fecha=lt.${hoy}&audio=not.is.null`, { method: 'PATCH', body: JSON.stringify({ audio: null }) });
-    const previas: (Previa & { cuenta: string | null; tanda: string })[] = await sb(`tg_llamadas?fecha=gt.${sumarDias(hoy, -7)}&cuenta=not.is.null&select=fecha,claves,cuenta,tanda`);
-    if (new Set(previas.filter((p) => p.fecha === hoy).map((p) => p.tanda)).size >= MAX_DIA) { resumen[c.slug] = 'tope del día'; continue; }
+    const previas: Previa[] = await sb(`tg_llamadas?fecha=gt.${sumarDias(hoy, -7)}&cuenta=not.is.null&select=fecha,claves,cuenta,tanda,usuarios`);
+    const quieren = (que: string, desde = hoy) => falta(que, personas, previas, c.slug, desde);
     const key = keys.find((k) => k.slug === c.slug)?.api_key;
     const falla = (que: string) => (e: unknown) => { console.error('llamadas', que, c.slug, texto(e)); return null; };
     const mcp = key ? new Mcp(key) : null;
     const listo = mcp ? await mcp.iniciar().then(() => true, () => false) : false;
     const espera = new Date(Date.now() - 10 * 60_000).toISOString();
     const [informe] = await sb(`tg_envios?cuenta=eq.${c.slug}&fecha=eq.${hoy}&ok=eq.false&intento_en=lt.${espera}&select=mensaje&limit=1`);
-    const envios = listo ? await logistica(mcp!, hoy).catch(falla('envios')) : null;
-    const ventas = listo && tocaVentas(hora)
+    const envios = listo && quieren('envios') ? await logistica(mcp!, hoy).catch(falla('envios')) : null;
+    const ventas = listo && tocaVentas(hora) && quieren('ventas')
       ? await Promise.all([mcp!.ventas(hoy, hoy), mcp!.ventas(sumarDias(hoy, -7), sumarDias(hoy, -7))]).then(([x, y]) => ({ hoy: x.kpis.ventas ?? 0, antes: y.kpis.ventas ?? 0 })).catch(falla('ventas')) : null;
     const datos: Datos | null = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: hoy }).catch(falla('inventario'));
-    const nuevas = alertas({
+    const cuentas_ = listo && (quieren('pagos', sumarDias(hoy, -6)) || quieren('cartera', sumarDias(hoy, -6))) ? await cartera(mcp!, hoy).catch(falla('cartera')) : null;
+    const bloques: D[] = quieren('cajas') ? await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`).catch(falla('cajas')) ?? [] : [];
+    const cajas = (bloques[0]?.datos?.alertas ?? []).find((x: D) => /cajas? abierta/i.test(String(x.titulo)))?.cantidad;
+    // Lo que nadie tiene marcado no se anota ni gasta llamada.
+    const grupos = repartir({
       informe_fallo: informe ? informe.mensaje ?? '' : null, envios: envios ?? null, umbral_envios: a.envios,
       agotados: datos?.agotados.top ?? [], ventas, moneda: c.divisa || 'COP',
-    }, previas.filter((p) => p.cuenta === c.slug), hoy);
-    const grupos = repartir(nuevas, personas); // lo que nadie tiene marcado no se anota ni gasta llamada
+      pagos: cuentas_?.pagar ? { vence_semana: cuentas_.vence_semana, vencido: cuentas_.pagar.vencido } : null, cartera: cuentas_?.cobrar ?? null, cajas: Number(cajas ?? 0),
+    }, personas, previas, c.slug, hoy);
     if (!grupos.length) { resumen[c.slug] = 'sin novedades'; continue; }
     const tanda = crypto.randomUUID();
     const r = await Promise.all(grupos.map((g) => timbrar(clave, g.personas, frase(g.alertas), detalle(c.nombre, g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
-    resumen[c.slug] = r.every((x) => x.ok) ? 'llamada hecha' : 'alguna llamada falló';
+    resumen[c.slug] = `${r.length} avisos enviados`;
   }
   return resumen;
 }
@@ -435,7 +434,7 @@ Deno.serve(async (req) => {
     const sync = req.headers.get('x-sync-token');
     if (sync) {
       if (!(await rpc('effi_check_sync_token', { p_token: sync }))) return json(401, { ok: false, mensaje: 'Token inválido' });
-      return json(200, { ok: true, resumen: b.accion === 'llamadas' ? await llamadas() : b.accion === 'reintentar' ? await reintentar() : await cron() });
+      return json(200, { ok: true, resumen: b.accion === 'llamadas' ? await llamadas() : b.accion === 'fila' ? await fila() : await cron() });
     }
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     const dueno = token ? await rpc('app_es_owner', {}, token, req.headers.get('apikey') || ANON_ENV).catch(() => false) : false;
