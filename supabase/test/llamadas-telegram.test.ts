@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertas, detalle, direccion, enHorario, frase, leerRespuesta, type Situacion } from '../functions/informe-telegram/llamadas.ts';
+import { alertas, detalle, direccion, enHorario, frase, leerRespuesta, repartir, type Situacion } from '../functions/informe-telegram/llamadas.ts';
 
 const HOY = '2026-12-24';
 const calma = (): Situacion => ({ informe_fallo: null, envios: { novedades: 3, en_oficina: 4 }, umbral_envios: 15, agotados: [{ nombre: 'Vaso', u30: 5 }], ventas: { hoy: 90, antes: 100 }, moneda: 'COP' });
@@ -22,6 +22,14 @@ describe('llamadas de alerta', () => {
     const claves = alertas(mal(), [], HOY).map((x) => x.clave);
     expect(alertas(mal(), [{ fecha: HOY, claves }], HOY)).toEqual([]);
     expect(alertas(mal(), [{ fecha: '2026-12-22', claves }], HOY).map((x) => x.clave)).toEqual(['informe', 'envios', 'ventas']);
+  });
+  it('a cada persona solo le llega lo que tiene marcado; lo que nadie marcó no llama', () => {
+    const p = (usuario: string, avisos: string[]) => ({ chat_id: 1, usuario, avisos });
+    const g = repartir(alertas(mal(), [], HOY), [p('@ana', ['ventas']), p('@beto', ['ventas']), p('@caro', ['envios', 'agotado'])]);
+    expect(g.map((x) => x.personas.map((y) => y.usuario))).toEqual([['@ana', '@beto'], ['@caro']]);
+    expect(frase(g[0]!.alertas)).toContain('ventas van muy bajitas');
+    expect(detalle('T', g[1]!.alertas)).not.toContain('Hoy van');
+    expect(repartir(alertas({ ...calma(), informe_fallo: 'x' }, [], HOY), [p('@ana', ['ventas'])])).toEqual([]);
   });
   it('solo de 8 a. m. a 8 p. m.', () => {
     expect([7, 8, 19, 20].map(enHorario)).toEqual([false, true, true, false]);
