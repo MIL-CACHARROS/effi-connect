@@ -46,10 +46,10 @@ export function alertas(s: Situacion, previas: Previa[], hoy: string): Alerta[] 
 export function frase(as: Alerta[]): string {
   const t = as.map((a) => a.habla).filter(Boolean);
   const lista = t.length > 1 ? `${t.slice(0, -1).join(', ')} y ${t[t.length - 1]}` : t[0] ?? '';
-  return `Hola, ¿qué más pues? Ponele mucho cuidado: ${lista}. Ya te mandé el detalle por Telegram.`;
+  return `Quiubo, ¿cómo vas? Vea, ponele cuidado a esto: ${lista}. Ahí te dejé el detalle por Telegram, ¿listo?`;
 }
 export const detalle = (empresa: string, as: Alerta[]) => `📞 <b>Ojo con esto en ${esc(empresa)}</b>\n\n${as.map((a) => a.detalle).filter(Boolean).join('\n\n')}`;
-export const FRASE_PRUEBA = 'Hola, ¿qué más pues? Esta es una llamada de prueba. Si me escuchas bien, ya quedó listo.';
+export const FRASE_PRUEBA = 'Quiubo, ¿cómo vas? Vea, esta es una llamadita de prueba. Si me escuchás bien, ya quedó, ¿listo?';
 
 // audio = dirección del MP3 con la voz propia; sin él, CallMeBot lee el texto con una voz de Google.
 export function direccion(usuario: string, texto: string, audio: string | null): string {
