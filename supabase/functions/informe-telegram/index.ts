@@ -22,7 +22,7 @@
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { crearVoz, hablar } from './voz.ts';
-import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, tocaVentas, type Previa } from './llamadas.ts';
+import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -317,7 +317,7 @@ async function cron() {
 
 // ───────── Llamadas ─────────
 // El usuario va en la dirección: ningún error de red se registra ni se devuelve tal cual.
-async function timbrar(usuarios: string[], texto_: string, fila: { cuenta: string | null; fecha: string; claves: string[] }): Promise<{ ok: boolean; mensaje: string }> {
+async function timbrar(usuarios: string[], texto_: string, fila: { cuenta: string | null; fecha: string; claves: string[]; tanda?: string }): Promise<{ ok: boolean; mensaje: string }> {
   let audio: string | null = null;
   try {
     const llave = await rpc('tg_gemini', {});
@@ -348,7 +348,7 @@ async function audioLlamada(id: string): Promise<Response> {
 }
 
 async function llamadas() {
-  const [[a], personas, clave] = await Promise.all([sb('tg_llamadas_ajustes?select=activo,envios'), sb('tg_llamadas_personas?select=chat_id,usuario') as Promise<{ chat_id: number; usuario: string }[]>, rpc('tg_clave', {})]);
+  const [[a], personas, clave] = await Promise.all([sb('tg_llamadas_ajustes?select=activo,envios'), sb('tg_llamadas_personas?select=chat_id,usuario,avisos') as Promise<Persona[]>, rpc('tg_clave', {})]);
   if (!a?.activo || !personas.length || !clave) return { omitido: 'apagado' };
   const [cuentas, keys] = await Promise.all([cuentasTienda(), llaves()]);
   const resumen: Record<string, string> = {};
@@ -356,8 +356,8 @@ async function llamadas() {
     const local = horaLocal(c), hoy = local.slice(0, 10), hora = Number(local.slice(11, 13));
     if (!enHorario(hora)) continue;
     await sb(`tg_llamadas?fecha=lt.${hoy}&audio=not.is.null`, { method: 'PATCH', body: JSON.stringify({ audio: null }) });
-    const previas: (Previa & { cuenta: string | null })[] = await sb(`tg_llamadas?fecha=gt.${sumarDias(hoy, -7)}&cuenta=not.is.null&select=fecha,claves,cuenta`);
-    if (previas.filter((p) => p.fecha === hoy).length >= MAX_DIA) { resumen[c.slug] = 'tope del día'; continue; }
+    const previas: (Previa & { cuenta: string | null; tanda: string })[] = await sb(`tg_llamadas?fecha=gt.${sumarDias(hoy, -7)}&cuenta=not.is.null&select=fecha,claves,cuenta,tanda`);
+    if (new Set(previas.filter((p) => p.fecha === hoy).map((p) => p.tanda)).size >= MAX_DIA) { resumen[c.slug] = 'tope del día'; continue; }
     const key = keys.find((k) => k.slug === c.slug)?.api_key;
     const falla = (que: string) => (e: unknown) => { console.error('llamadas', que, c.slug, texto(e)); return null; };
     const mcp = key ? new Mcp(key) : null;
@@ -372,10 +372,13 @@ async function llamadas() {
       informe_fallo: informe ? informe.mensaje ?? '' : null, envios: envios ?? null, umbral_envios: a.envios,
       agotados: datos?.agotados.top ?? [], ventas, moneda: c.divisa || 'COP',
     }, previas.filter((p) => p.cuenta === c.slug), hoy);
-    if (!nuevas.length) { resumen[c.slug] = 'sin novedades'; continue; }
+    const grupos = repartir(nuevas, personas); // lo que nadie tiene marcado no se anota ni gasta llamada
+    if (!grupos.length) { resumen[c.slug] = 'sin novedades'; continue; }
     // Primero el detalle: si la llamada falla, igual queda avisado.
-    for (const p of personas) await enviar(clave, p.chat_id, detalle(c.nombre, nuevas)).catch(falla('detalle'));
-    resumen[c.slug] = (await timbrar(personas.map((p) => p.usuario), frase(nuevas), { cuenta: c.slug, fecha: hoy, claves: nuevas.map((x) => x.clave) })).ok ? 'llamada hecha' : 'la llamada falló';
+    for (const g of grupos) for (const p of g.personas) await enviar(clave, p.chat_id, detalle(c.nombre, g.alertas)).catch(falla('detalle'));
+    const tanda = crypto.randomUUID();
+    const r = await Promise.all(grupos.map((g) => timbrar(g.personas.map((p) => p.usuario), frase(g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
+    resumen[c.slug] = r.every((x) => x.ok) ? 'llamada hecha' : 'alguna llamada falló';
   }
   return resumen;
 }

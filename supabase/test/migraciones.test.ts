@@ -1396,7 +1396,7 @@ describe('migraciones de Supabase', () => {
   });
   it('llamadas de alerta: solo el dueño elige a quién, y no se encienden sin nadie', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001', otro = '00000000-0000-0000-0000-000000000002';
-    const persona = (q: string, c: string, u: string) => como(q, () => db.query(`select public.app_config_llamadas_persona($1, $2)`, [c, u]));
+    const persona = (q: string, c: string, u: string, avisos = ['ventas', 'envios']) => como(q, () => db.query(`select public.app_config_llamadas_persona($1, $2, $3)`, [c, u, avisos]));
     const guardar = (q: string, activo: boolean, n = 15) => como(q, () => db.query(`select public.app_config_llamadas_guardar($1, $2)`, [activo, n]));
     const estado = async (q: string) => (await como(q, () => db.query<{ d: any }>(`select public.app_config_llamadas() d`))).rows[0]!.d;
     await db.exec(`insert into public.tg_grupos (chat_id, titulo, tipo) values (88, 'Ana', 'persona'), (89, 'Beto', 'persona'), (-88, 'Grupo', 'grupo')`);
@@ -1404,16 +1404,17 @@ describe('migraciones de Supabase', () => {
     await expect(persona(otro, '88', '@ana_demo')).rejects.toThrow(/Solo el dueño/);
     await expect(guardar(otro, false)).rejects.toThrow(/Solo el dueño/);
     await expect(guardar(dueno, true)).rejects.toThrow(/al menos a una persona/);
-    await expect(persona(dueno, '88', 'Ana Pérez')).rejects.toThrow(/no es válido/);
+    await expect(persona(dueno, '88', 'Ana Pérez')).rejects.toThrow(/empieza por @/);
+    await expect(persona(dueno, '88', '@ana_demo', ['otra'])).rejects.toThrow(/check/);
     await expect(persona(dueno, '-88', '@grupo_demo')).rejects.toThrow(/ya no está/);
     await persona(dueno, '88', 'ana_demo');
     await persona(dueno, '89', '@beto_demo');
     await guardar(dueno, true, 20);
     const e = await estado(dueno);
     expect([e.activo, e.envios, e.personas.map((p: any) => p.usuario).filter(Boolean)]).toEqual([true, 20, ['@ana_demo', '@beto_demo']]);
-    await persona(dueno, '88', '');
+    await persona(dueno, '88', '@ana_demo', []);
     expect((await estado(dueno)).activo).toBe(true);
-    await persona(dueno, '89', ''); // sin nadie, se apagan
+    await persona(dueno, '89', '@beto_demo', []); // sin nadie, se apagan
     expect((await estado(dueno)).activo).toBe(false);
     await db.exec(`delete from public.tg_grupos where chat_id in (88, 89, -88)`);
   });

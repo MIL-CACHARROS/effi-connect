@@ -7,11 +7,15 @@ import { llamar } from "@/components/informe-telegram";
 
 // 📞 Llamadas de alerta por Telegram (solo el dueño). Las hace CallMeBot, un servicio externo: solo recibe los usuarios y una frase sin cifras.
 
-type Persona = { id: string; titulo: string; usuario: string | null };
+type Persona = { id: string; titulo: string; usuario: string | null; avisos: string[] };
 type Estado = {
   activo: boolean; envios: number; clave: boolean; personas: Persona[];
   ultimas: { cuando: string; prueba: boolean; ok: boolean; mensaje: string | null }[];
 };
+const AVISOS = [
+  { id: "ventas", nombre: "Ventas bajitas" }, { id: "envios", nombre: "Envíos por atender" },
+  { id: "agotado", nombre: "Agotados que se venden mucho" }, { id: "informe", nombre: "El informe no salió" },
+];
 const CAMPO = "min-w-0 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 disabled:opacity-50";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
 
@@ -59,11 +63,11 @@ export function LlamadasTelegram() {
           </div>
           <div className="space-y-2">
             <p className="font-medium">2. A quién se llama</p>
-            <p className="text-xs text-muted">Pon el usuario de Telegram de cada una: está en Telegram → Ajustes y empieza por @. También les llega el detalle por escrito, con cifras de ventas: elige solo gente de confianza. Máximo 5 personas.</p>
+            <p className="text-xs text-muted">Marca a quién se llama y de qué se le avisa. El usuario de cada una está en Telegram → Ajustes y empieza por @. También le llega por escrito el detalle de lo que tenga marcado; «Ventas bajitas» trae cifras. Máximo 5 personas.</p>
             {!estado.personas.length && <p className="text-xs text-amber">Todavía no hay nadie. Que cada persona abra el bot del informe y toque Iniciar; después pulsa «Buscar» aquí arriba y recarga la página.</p>}
             {estado.personas.map((p) => (
               <Fila key={`${p.id}${p.usuario}`} persona={p} espera={espera} llamando={ocupado === p.id} onProbar={() => probar(p)}
-                onGuardar={(u) => guardar("app_config_llamadas_persona", { p_chat: p.id, p_usuario: u }, u ? "Guardado." : `A «${p.titulo}» ya no se le llama.`)} />
+                onGuardar={(u, avisos) => guardar("app_config_llamadas_persona", { p_chat: p.id, p_usuario: u, p_avisos: avisos }, avisos.length ? "Guardado." : `A «${p.titulo}» ya no se le llama.`)} />
             ))}
           </div>
           <div className="space-y-2">
@@ -73,7 +77,7 @@ export function LlamadasTelegram() {
                 <input type="number" min={1} max={1000} value={envios} disabled={espera} onChange={(e) => setEnvios(e.target.value)} className={`${CAMPO} w-28`} /></label>
               {envios !== String(estado.envios) && <button type="submit" disabled={espera} className={BOTON}>Guardar</button>}
             </form>
-            <button type="button" disabled={espera || (!estado.activo && !estado.personas.some((p) => p.usuario))} onClick={() => ajustes(!estado.activo, estado.activo ? "Llamadas apagadas." : "Llamadas encendidas.")}
+            <button type="button" disabled={espera || (!estado.activo && !estado.personas.some((p) => p.avisos.length))} onClick={() => ajustes(!estado.activo, estado.activo ? "Llamadas apagadas." : "Llamadas encendidas.")}
               className={estado.activo ? BOTON : "btn-primary rounded-full px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"}>{estado.activo ? "Apagar" : "Encender llamadas"}</button>
             <p className="text-xs text-muted">Si no timbra, esa persona debe revisar en Telegram → Ajustes → Privacidad → Llamadas que CallMeBot la pueda llamar.</p>
           </div>
@@ -90,18 +94,36 @@ export function LlamadasTelegram() {
   );
 }
 
-function Fila({ persona, espera, llamando, onGuardar, onProbar }: { persona: Persona; espera: boolean; llamando: boolean; onGuardar: (usuario: string) => void; onProbar: () => void }) {
-  // Telegram ya dijo el usuario al tocar Iniciar: se propone, pero no se llama a nadie hasta guardar.
+function Fila({ persona, espera, llamando, onGuardar, onProbar }: { persona: Persona; espera: boolean; llamando: boolean; onGuardar: (usuario: string, avisos: string[]) => void; onProbar: () => void }) {
+  // Telegram ya dijo el usuario al tocar Iniciar: se propone, pero no se llama a nadie hasta que el dueño lo marque.
   const [usuario, setUsuario] = useState(persona.usuario ?? /\((@\w+)\)$/.exec(persona.titulo)?.[1] ?? "");
+  const activa = persona.avisos.length > 0, u = usuario.trim();
   return (
-    <form className="rounded-xl border border-line p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); onGuardar(usuario.trim()); }}>
-      <p className="font-semibold truncate">{persona.titulo} {persona.usuario && <span className="text-xs text-green">· se le llama ✓</span>}</p>
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="rounded-xl border border-line p-3 space-y-3">
+      <label className="flex items-center gap-2 font-semibold">
+        <input type="checkbox" className="size-4 shrink-0" checked={activa} disabled={espera || (!activa && !u)} onChange={() => onGuardar(u, activa ? [] : AVISOS.map((a) => a.id))} /> <span className="truncate">Llamar a {persona.titulo}</span>
+      </label>
+      <form className="flex flex-wrap items-center gap-2 pl-6" onSubmit={(e) => { e.preventDefault(); onGuardar(u, activa ? persona.avisos : AVISOS.map((a) => a.id)); }}>
         <input value={usuario} disabled={espera} placeholder="@usuario" autoCapitalize="none" autoCorrect="off" aria-label={`Usuario de Telegram de ${persona.titulo}`} onChange={(e) => setUsuario(e.target.value)} className={`${CAMPO} w-full sm:w-60`} />
-        {usuario.trim() !== (persona.usuario ?? "") && <button type="submit" disabled={espera || !usuario.trim()} className={BOTON}>{persona.usuario ? "Guardar" : "Llamar a esta persona"}</button>}
-        {persona.usuario && <button type="button" disabled={espera} onClick={onProbar} className={BOTON}><PhoneCall size={14} /> {llamando ? "Llamando…" : "Llamada de prueba"}</button>}
-        {persona.usuario && <button type="button" disabled={espera} onClick={() => onGuardar("")} className={BOTON}>No llamar más</button>}
-      </div>
-    </form>
+        {activa && u !== persona.usuario && <button type="submit" disabled={espera || !u} className={BOTON}>Guardar usuario</button>}
+      </form>
+      {activa && (
+        <div className="space-y-2 pl-6">
+          <p className="text-xs text-muted">Avisarle de:</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {AVISOS.map((a) => {
+              const va = persona.avisos.includes(a.id);
+              return (
+                <label key={a.id} className="flex items-center gap-1.5 text-xs">
+                  <input type="checkbox" checked={va} disabled={espera || (va && persona.avisos.length === 1)}
+                    onChange={() => onGuardar(persona.usuario ?? u, va ? persona.avisos.filter((x) => x !== a.id) : [...persona.avisos, a.id])} /> {a.nombre}
+                </label>
+              );
+            })}
+          </div>
+          <button type="button" disabled={espera} onClick={onProbar} className={BOTON}><PhoneCall size={14} /> {llamando ? "Llamando…" : "Llamada de prueba"}</button>
+        </div>
+      )}
+    </div>
   );
 }

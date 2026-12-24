@@ -43,6 +43,20 @@ export function alertas(s: Situacion, previas: Previa[], hoy: string): Alerta[] 
   return r;
 }
 
+// Cada persona recibe solo lo que tiene marcado. Quienes reciben lo mismo van juntos: una frase y un audio para todos.
+export type Persona = { chat_id: number; usuario: string; avisos: string[] };
+export const tema = (a: Alerta) => a.clave.split(':')[0]!;
+export function repartir(as: Alerta[], personas: Persona[]): { alertas: Alerta[]; personas: Persona[] }[] {
+  const grupos = new Map<string, { alertas: Alerta[]; personas: Persona[] }>();
+  for (const p of personas) {
+    const suyas = as.filter((a) => p.avisos.includes(tema(a)));
+    if (!suyas.length) continue;
+    const id = suyas.map((a) => a.clave).join('|'), g = grupos.get(id);
+    if (g) g.personas.push(p); else grupos.set(id, { alertas: suyas, personas: [p] });
+  }
+  return [...grupos.values()];
+}
+
 export function frase(as: Alerta[]): string {
   const t = as.map((a) => a.habla).filter(Boolean);
   const lista = t.length > 1 ? `${t.slice(0, -1).join(', ')} y ${t[t.length - 1]}` : t[0] ?? '';
