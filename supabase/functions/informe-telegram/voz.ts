@@ -4,13 +4,13 @@ import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 // Voz propia: Google pide poner el acento al crear la voz y dejar en el estilo solo el tono de la frase.
-const DISENO = 'A down-to-earth, cheerful woman in her mid 30s from Medellín, Colombia, with an authentic, clearly recognizable paisa (Antioquia) accent and its gentle sing-song melody. '
-  + 'Relaxed, warm and spontaneous, with a natural timbre and small natural pauses, like a close friend leaving a quick WhatsApp voice note. Never an announcer, never reading.';
-const TONO = 'relaxed, warm and spontaneous, like chatting with a friend';
+const DISENO = 'An ordinary woman in her early 30s, born and raised in Medellín, Colombia. Not a voice actress. Strong, authentic paisa (Antioquia) accent with its sing-song melody and drawn-out phrase endings. '
+  + 'She talks the way people really talk: uneven rhythm, words running together, soft breaths, short natural pauses. Friendly and respectful, neither formal nor exaggerated. Never sounds like an announcer, a call center or someone reading aloud.';
+const TONO = 'mid-conversation, talking off the cuff to someone she knows well, natural uneven rhythm, a slight smile in the voice';
 // Reserva, si la voz propia no está disponible: una voz de catálogo con el acento pedido en el estilo.
 const RESERVA = 'Sulafat';
-const ESTILO = 'Relaxed, warm and spontaneous, like a woman from Medellín, Colombia leaving a quick voice note for a friend. '
-  + 'Paisa accent with its gentle sing-song melody. Not an announcer, not reading.';
+const ESTILO = 'An ordinary woman from Medellín, Colombia talking off the cuff to someone she knows well. Strong paisa accent with its sing-song melody, uneven natural rhythm, short pauses. '
+  + 'Friendly and respectful, neither formal nor exaggerated. Not an announcer, not reading.';
 // Se prueba en orden, primero el más expresivo: Google cambia modelos y cupos seguido.
 const MODELOS = (Deno.env.get('GEMINI_VOZ_MODELO') ?? 'gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts')
   .split(',').map((m) => m.trim()).filter(Boolean);
@@ -48,7 +48,7 @@ export async function crearVoz(llave: string): Promise<string> {
   for (const language_code of ['es-CO', 'es-US']) { // la documentación no dice si acepta es-CO
     const res = await fetch(`${API}/voices`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify({ store: true, voice: { model: 'gemini-3.8-flash-tts', type: 'prompted', display_name: 'Informe paisa natural', gender: 'female', language_code, prompted: { input: DISENO } } }),
+      body: JSON.stringify({ store: true, voice: { model: 'gemini-3.8-flash-tts', type: 'prompted', display_name: 'Informe paisa conversado', gender: 'female', language_code, prompted: { input: DISENO } } }),
     });
     const j = await res.json().catch(() => null);
     const id = j?.id ?? j?.voice?.id;
