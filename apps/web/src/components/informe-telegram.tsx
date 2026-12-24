@@ -28,7 +28,7 @@ const HORAS = [5, 6, 7, 8, 9, 10, 18, 19, 20, 21];
 const nombreHora = (h: number) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
 const cuenta = (h: number) => (h < 12 ? "las ventas del día anterior, completo" : "las ventas de ese mismo día, hasta esa hora");
 
-export async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; sin_voz?: string; voz_reserva?: string }> {
+export async function llamar(cuerpo: Record<string, string>): Promise<{ ok: boolean; mensaje?: string; sin_voz?: string; voz_reserva?: string; voz_enviada?: boolean }> {
   try {
     const { data } = await createClient().auth.getSession();
     const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/informe-telegram`, {

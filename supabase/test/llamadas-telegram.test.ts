@@ -46,5 +46,6 @@ describe('llamadas de alerta', () => {
     expect(no(`${'x '.repeat(600)} Call Rejected by user`)).toContain('Timbró');
     expect(leerRespuesta(200, '<p>Making a call to @ana</p>').ok).toBe(true);
     expect(leerRespuesta(500, '').ok).toBe(false);
+    expect(leerRespuesta(200, 'Audio File:https://x.co/f/1.mp3 Curl size1').mensaje).toBe('Audio File:(audio) Curl size1');
   });
 });

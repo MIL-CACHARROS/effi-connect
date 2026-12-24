@@ -60,10 +60,10 @@ export function repartir(as: Alerta[], personas: Persona[]): { alertas: Alerta[]
 export function frase(as: Alerta[]): string {
   const t = as.map((a) => a.habla).filter(Boolean);
   const lista = t.length > 1 ? `${t.slice(0, -1).join(', ')} y ${t[t.length - 1]}` : t[0] ?? '';
-  return `Quiubo, ¿cómo vas? Vea, ponele cuidado a esto: ${lista}. Ahí te dejé el detalle por Telegram, ¿listo?`;
+  return `Quiubo, ¿cómo vas? Vea, ponele cuidado a esto: ${lista}. Abajito te dejo el detalle, ¿listo?`;
 }
 export const detalle = (empresa: string, as: Alerta[]) => `📞 <b>Ojo con esto en ${esc(empresa)}</b>\n\n${as.map((a) => a.detalle).filter(Boolean).join('\n\n')}`;
-export const FRASE_PRUEBA = 'Quiubo, ¿cómo vas? Vea, esta es una llamadita de prueba. Si me escuchás bien, ya quedó, ¿listo?';
+export const FRASE_PRUEBA = 'Quiubo, ¿cómo vas? Vea, esta es una notica de prueba. Si me escuchás bien, ya quedó, ¿listo?';
 
 // audio = dirección del MP3 con la voz propia; sin él, CallMeBot lee el texto con una voz de Google.
 export function direccion(usuario: string, texto: string, audio: string | null): string {
@@ -87,7 +87,7 @@ const FALLAS: [RegExp, string][] = [
   [/rejected by user/i, 'Timbró, pero no se contestó o se rechazó'],
 ];
 export function leerRespuesta(status: number, html: string): { ok: boolean; mensaje: string; saturado: boolean } {
-  const t = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/https?:\S+/g, '(audio)').replace(/\s+/g, ' ').trim();
   const falla = FALLAS.find(([r]) => r.test(t))?.[1];
   // El resultado viene al final: si es largo, se conserva la cola.
   const crudo = t.length > 700 ? `…${t.slice(-700)}` : t;
