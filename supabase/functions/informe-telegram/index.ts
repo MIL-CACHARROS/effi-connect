@@ -318,22 +318,41 @@ async function cron() {
 
 // ───────── Llamadas ─────────
 // El usuario va en la dirección: ningún error de red se registra ni se devuelve tal cual.
-async function timbrar(usuarios: string[], texto_: string, fila: { cuenta: string | null; fecha: string; claves: string[]; tanda?: string }): Promise<{ ok: boolean; mensaje: string }> {
-  let audio: string | null = null;
+// Primero lo que se oye y se lee por el bot propio; el timbre va de último: CallMeBot puede estar saturado o no dejar contestar.
+async function timbrar(clave: string, personas: { usuario: string; chat_id: number }[], frase_: string, detalle_: string | null, fila: { cuenta: string | null; fecha: string; claves: string[]; tanda?: string }): Promise<{ ok: boolean; mensaje: string; sin_voz?: string; voz_enviada: boolean }> {
+  const id = crypto.randomUUID();
+  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, texto: frase_, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
+  let voz: { audio: Blob; segundos: number } | null = null, sin_voz: string | undefined;
   try {
     const llave = await rpc('tg_gemini', {});
-    if (llave) {
-      const b = new Uint8Array(await (await hablar(llave, texto_, await vozPropia(llave))).audio.arrayBuffer());
-      let bin = ''; for (let i = 0; i < b.length; i += 8192) bin += String.fromCharCode(...b.subarray(i, i + 8192));
-      audio = btoa(bin);
+    if (!llave) throw new Error('Falta la llave de Gemini para la nota de voz');
+    voz = await hablar(llave, frase_, await vozPropia(llave));
+  } catch (e) { sin_voz = texto(e); console.error('voz de la llamada', sin_voz); }
+  for (const p of personas) {
+    let chat = p.chat_id;
+    if (voz) {
+      const { audio, segundos } = voz;
+      try {
+        ({ chat } = await mandar(clave, chat, 'sendVoice', (chat_id) => {
+          const f = new FormData();
+          f.set('chat_id', String(chat_id)); f.set('duration', String(segundos)); f.set('voice', audio, 'alerta.mp3');
+          return f;
+        }));
+      } catch (e) { sin_voz = texto(e); console.error('nota de voz de la alerta', sin_voz); }
     }
-  } catch (e) { console.error('voz de la llamada', texto(e)); } // sin voz propia, CallMeBot lee el texto
-  const id = crypto.randomUUID();
-  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, texto: texto_, audio, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
-  const { pendientes, ...r } = await marcar(usuarios, texto_, audio && id);
+    if (detalle_) await enviar(clave, chat, detalle_).catch((e) => console.error('detalle', texto(e)));
+  }
+  if (voz) {
+    try { // CallMeBot baja el audio de aquí
+      const b = new Uint8Array(await voz.audio.arrayBuffer());
+      let bin = ''; for (let i = 0; i < b.length; i += 8192) bin += String.fromCharCode(...b.subarray(i, i + 8192));
+      await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ audio: btoa(bin) }) });
+    } catch (e) { voz = null; console.error('guardar audio', texto(e)); }
+  }
+  const { pendientes, ...r } = await marcar(personas.map((p) => p.usuario), frase_, voz && id);
   // Una prueba no se reintenta sola: timbraría cuando ya nadie la espera.
   await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ ...r, pendientes: fila.cuenta ? pendientes : [] }) });
-  return r;
+  return { ...r, sin_voz, voz_enviada: !sin_voz };
 }
 
 async function marcar(usuarios: string[], frase_: string, audioId: string | null): Promise<{ ok: boolean; mensaje: string; pendientes: string[] }> {
@@ -399,10 +418,8 @@ async function llamadas() {
     }, previas.filter((p) => p.cuenta === c.slug), hoy);
     const grupos = repartir(nuevas, personas); // lo que nadie tiene marcado no se anota ni gasta llamada
     if (!grupos.length) { resumen[c.slug] = 'sin novedades'; continue; }
-    // Primero el detalle: si la llamada falla, igual queda avisado.
-    for (const g of grupos) for (const p of g.personas) await enviar(clave, p.chat_id, detalle(c.nombre, g.alertas)).catch(falla('detalle'));
     const tanda = crypto.randomUUID();
-    const r = await Promise.all(grupos.map((g) => timbrar(g.personas.map((p) => p.usuario), frase(g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
+    const r = await Promise.all(grupos.map((g) => timbrar(clave, g.personas, frase(g.alertas), detalle(c.nombre, g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
     resumen[c.slug] = r.every((x) => x.ok) ? 'llamada hecha' : 'alguna llamada falló';
   }
   return resumen;
@@ -442,10 +459,10 @@ Deno.serve(async (req) => {
     }
     if (b.accion === 'llamar') {
       const chat = /^\d+$/.test(String(b.persona)) ? String(b.persona) : '0';
-      const [p] = await sb(`tg_llamadas_personas?chat_id=eq.${chat}&select=usuario`);
-      if (!p) return json(400, { ok: false, mensaje: 'Primero guarda el usuario de esa persona.' });
+      const [p] = await sb(`tg_llamadas_personas?chat_id=eq.${chat}&select=usuario,chat_id`), clave = await rpc('tg_clave', {});
+      if (!p || !clave) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y el usuario de esa persona.' });
       vozFallo = null;
-      return json(200, await timbrar([p.usuario], FRASE_PRUEBA, { cuenta: null, fecha: new Date().toISOString().slice(0, 10), claves: [] }));
+      return json(200, await timbrar(clave, [p], FRASE_PRUEBA, null, { cuenta: null, fecha: new Date().toISOString().slice(0, 10), claves: [] }));
     }
     if (b.accion === 'buscar') {
       const clave = await rpc('tg_clave', {});
