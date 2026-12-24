@@ -9,6 +9,7 @@
 //     { accion: "llamar", persona } → hace ya una llamada de prueba a esa persona (ver llamadas.ts).
 //   Con la cabecera x-sync-token (cron cada hora):
 //     { accion: "llamadas" }        → revisa si pasó algo serio y, si pasó, llama.
+//     { accion: "reintentar" }      → cada 10 minutos: repite las llamadas que CallMeBot se saltó por estar saturado.
 //     { accion: "cron" }            → anota personas y grupos nuevos y envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
 //
 // GET /functions/v1/informe-telegram/<id>.mp3 → audio de una llamada, para que CallMeBot lo reproduzca. Solo trae la frase, sin cifras.
@@ -22,7 +23,7 @@
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { crearVoz, hablar } from './voz.ts';
-import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
+import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, MAX_INTENTOS, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -328,17 +329,41 @@ async function timbrar(usuarios: string[], texto_: string, fila: { cuenta: strin
     }
   } catch (e) { console.error('voz de la llamada', texto(e)); } // sin voz propia, CallMeBot lee el texto
   const id = crypto.randomUUID();
-  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, audio, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
+  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, texto: texto_, audio, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
+  const { pendientes, ...r } = await marcar(usuarios, texto_, audio && id);
+  // Una prueba no se reintenta sola: timbraría cuando ya nadie la espera.
+  await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ ...r, pendientes: fila.cuenta ? pendientes : [] }) });
+  return r;
+}
+
+async function marcar(usuarios: string[], frase_: string, audioId: string | null): Promise<{ ok: boolean; mensaje: string; pendientes: string[] }> {
   const rs = await Promise.all(usuarios.map(async (usuario) => {
     try {
-      const res = await fetch(direccion(usuario, texto_, audio && `${SUPABASE_URL}/functions/v1/informe-telegram/${id}.mp3`), { signal: AbortSignal.timeout(50_000) });
+      const res = await fetch(direccion(usuario, frase_, audioId && `${SUPABASE_URL}/functions/v1/informe-telegram/${audioId}.mp3`), { signal: AbortSignal.timeout(50_000) });
       return { usuario, ...leerRespuesta(res.status, await res.text()) };
-    } catch { return { usuario, ok: false, mensaje: 'CallMeBot no confirmó la llamada a tiempo. Si no timbró, intenta otra vez en unos minutos.' }; }
+    } catch { return { usuario, ok: false, saturado: false, mensaje: 'CallMeBot no confirmó la llamada a tiempo. Si no timbró, intenta otra vez en unos minutos.' }; }
   }));
   const malas = rs.filter((x) => !x.ok);
-  const r = { ok: !malas.length, mensaje: (malas.length ? malas : rs).map((x) => `${x.usuario}: ${x.mensaje}`).join(' · ') };
-  await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify(r) });
-  return r;
+  return { ok: !malas.length, mensaje: (malas.length ? malas : rs).map((x) => `${x.usuario}: ${x.mensaje}`).join(' · '), pendientes: rs.filter((x) => x.saturado).map((x) => x.usuario) };
+}
+
+// Vuelve a llamar a quienes la saturación dejó por fuera. No gasta otra de las llamadas del día ni repite el detalle escrito.
+async function reintentar() {
+  const [[a], personas, cuentas] = await Promise.all([sb('tg_llamadas_ajustes?select=activo'), sb('tg_llamadas_personas?select=usuario') as Promise<{ usuario: string }[]>, cuentasTienda()]);
+  if (!a?.activo) return { omitido: 'apagado' };
+  const desde = new Date(Date.now() - 3_600_000).toISOString();
+  const filas: D[] = await sb(`tg_llamadas?cuenta=not.is.null&pendientes=neq.{}&intentos=lt.${MAX_INTENTOS}&creado_en=gt.${desde}&select=id,cuenta,texto,pendientes,intentos,tiene_audio:audio&order=creado_en`);
+  const resumen: Record<string, string> = {};
+  for (const f of filas) {
+    const c = cuentas.find((x) => x.slug === f.cuenta), siguen = (f.pendientes as string[]).filter((u) => personas.some((p) => p.usuario === u));
+    if (!c || !f.texto || !siguen.length || !enHorario(Number(horaLocal(c).slice(11, 13)))) continue;
+    // Se anota antes de llamar: si algo se corta, no queda llamando sin fin.
+    await sb(`tg_llamadas?id=eq.${f.id}`, { method: 'PATCH', body: JSON.stringify({ intentos: f.intentos + 1, pendientes: [] }) });
+    const r = await marcar(siguen, f.texto, f.tiene_audio ? f.id : null);
+    await sb(`tg_llamadas?id=eq.${f.id}`, { method: 'PATCH', body: JSON.stringify(r) });
+    resumen[f.id] = r.ok ? 'llamada hecha' : 'falló';
+  }
+  return resumen;
 }
 
 async function audioLlamada(id: string): Promise<Response> {
@@ -393,7 +418,7 @@ Deno.serve(async (req) => {
     const sync = req.headers.get('x-sync-token');
     if (sync) {
       if (!(await rpc('effi_check_sync_token', { p_token: sync }))) return json(401, { ok: false, mensaje: 'Token inválido' });
-      return json(200, { ok: true, resumen: b.accion === 'llamadas' ? await llamadas() : await cron() });
+      return json(200, { ok: true, resumen: b.accion === 'llamadas' ? await llamadas() : b.accion === 'reintentar' ? await reintentar() : await cron() });
     }
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     const dueno = token ? await rpc('app_es_owner', {}, token, req.headers.get('apikey') || ANON_ENV).catch(() => false) : false;

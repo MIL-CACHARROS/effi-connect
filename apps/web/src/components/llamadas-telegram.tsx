@@ -47,7 +47,7 @@ export function LlamadasTelegram() {
     const r = await llamar({ accion: "llamar", persona: p.id });
     await cargar();
     setOcupado(null);
-    setAviso({ ok: r.ok, texto: r.ok ? `Llamada pedida. A «${p.titulo}» le debe timbrar Telegram en un momento.` : `No se pudo llamar: ${r.mensaje ?? "sin detalle"}` });
+    setAviso({ ok: r.ok, texto: r.ok ? `CallMeBot recibió el pedido. Si a «${p.titulo}» no le timbra en un minuto, abajo está lo que respondió.` : `No se pudo llamar: ${r.mensaje ?? "sin detalle"}` });
   }
   const espera = ocupado !== null;
 
@@ -59,7 +59,7 @@ export function LlamadasTelegram() {
         <div className="mt-4 space-y-5 text-sm">
           <div className="space-y-1">
             <p className="font-medium">1. Cada persona da permiso</p>
-            <p className="text-xs text-muted">Desde su propio Telegram, cada persona abre <a className="underline" href="https://t.me/CallMeBot_txtbot" target="_blank" rel="noreferrer">@CallMeBot_txtbot</a> y toca Iniciar. CallMeBot es un servicio externo: solo recibe el usuario y una frase corta, sin cifras ni nombres.</p>
+            <p className="text-xs text-muted">Desde su propio Telegram, cada persona primero pone su nombre de usuario (Ajustes → Editar) y entra a <a className="underline" href="https://api2.callmebot.com/txt/login.php" target="_blank" rel="noreferrer">dar permiso a CallMeBot</a>: toca el botón de Telegram y Aceptar. Después agrega a <a className="underline" href="https://t.me/CallMeBot_API" target="_blank" rel="noreferrer">@CallMeBot_API</a>, la cuenta que llama, a sus contactos y le manda un mensaje. CallMeBot es un servicio externo: solo recibe el usuario y una frase corta, sin cifras ni nombres.</p>
           </div>
           <div className="space-y-2">
             <p className="font-medium">2. A quién se llama</p>
@@ -79,12 +79,13 @@ export function LlamadasTelegram() {
             </form>
             <button type="button" disabled={espera || (!estado.activo && !estado.personas.some((p) => p.avisos.length))} onClick={() => ajustes(!estado.activo, estado.activo ? "Llamadas apagadas." : "Llamadas encendidas.")}
               className={estado.activo ? BOTON : "btn-primary rounded-full px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"}>{estado.activo ? "Apagar" : "Encender llamadas"}</button>
+            <p className="text-xs text-muted">CallMeBot es gratis y a veces está saturado: en ese caso una alerta se intenta hasta 3 veces más durante la hora siguiente. El detalle escrito llega siempre por tu bot.</p>
             <p className="text-xs text-muted">Si no timbra, esa persona debe revisar en Telegram → Ajustes → Privacidad → Llamadas que CallMeBot la pueda llamar.</p>
           </div>
           <p className="text-xs text-muted"><b>Llama si:</b> el informe no salió, hay muchos envíos por atender, se agotó algo que se vende mucho o, después de las 5 p. m., las ventas van a menos del 40% del mismo día de la semana pasada.</p>
           {estado.ultimas.length > 0 && (
             <ul className="space-y-1 text-xs">
-              {estado.ultimas.map((u) => <li key={u.cuando} className={u.ok ? "text-green" : "text-red"}>{new Date(u.cuando).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}{u.prueba ? " (prueba)" : ""}: {u.ok ? "llamada pedida" : u.mensaje ?? "sin detalle"}</li>)}
+              {estado.ultimas.map((u) => <li key={u.cuando} className={`break-words ${u.ok ? "text-green" : "text-red"}`}>{new Date(u.cuando).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}{u.prueba ? " (prueba)" : ""}: {u.ok ? "pedido recibido" : ""}{u.mensaje && <span className={u.ok ? "text-muted" : ""}>{u.ok ? ". Respuesta: " : ""}{u.mensaje}</span>}</li>)}
             </ul>
           )}
         </div>
