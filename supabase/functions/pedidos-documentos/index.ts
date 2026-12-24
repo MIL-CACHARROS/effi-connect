@@ -3,15 +3,16 @@
 //
 // POST /functions/v1/pedidos-documentos   (cabecera x-sync-token)   ← cron cada 30 minutos (documentos_refrescar)
 //
-// A Effi solo le hace GET. La primera vez trae la historia desde la guía más antigua, en tramos de 30 días y del más nuevo al más
-// viejo; si se acaba el tiempo, la siguiente pasada sigue donde quedó. Después relee los últimos 75 días.
-import { leer, RECURSOS } from './leer.ts';
+// A Effi solo le hace GET, y de las ventas pide solo las que tienen guía: una tienda física puede hacer miles de facturas al día.
+// Cada pasada lee los últimos días, sigue la historia hacia atrás en tramos cortos (cada tramo queda anotado, así que si se acaba
+// el tiempo la siguiente sigue ahí) y, con la historia completa, relee 75 días. Cada documento tiene su parte del tiempo.
+import { leer, RECURSOS, tramos } from './leer.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const API = 'https://effi.com.co/api';
 const PAUSA_MS = 800; // la llave admite 120 peticiones/min y la comparte con effi-sync
-const TIEMPO_MS = 115_000, TRAMO = 30, DIA_MS = 86_400_000;
+const TIEMPO_MS = 115_000, DIA_MS = 86_400_000;
 
 type Json = Record<string, any>;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -29,9 +30,9 @@ async function rpc(fn: string, body: unknown) {
 class Negado extends Error {}
 class SinTiempo extends Error {}
 
-function cliente(key: string, limite: number) {
+function cliente(key: string) {
   let ultima = 0;
-  return async (recurso: string, params: Record<string, string | number>): Promise<Json> => {
+  return async (limite: number, recurso: string, params: Record<string, string | number>): Promise<Json> => {
     for (let intento = 0; ; intento++) {
       if (Date.now() > limite) throw new SinTiempo();
       await dormir(Math.max(0, ultima + PAUSA_MS - Date.now()));
@@ -48,58 +49,46 @@ function cliente(key: string, limite: number) {
   };
 }
 
-const dia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json(405, { ok: false });
   const sync = req.headers.get('x-sync-token') || '';
   if (!sync || !(await rpc('effi_check_sync_token', { p_token: sync }))) return json(401, { ok: false, mensaje: 'Token inválido' });
-  const limite = Date.now() + TIEMPO_MS;
+  const fin = Date.now() + TIEMPO_MS;
   try {
     const q = await rpc('documentos_por_leer', {}) as { cuenta: string; sucursales: number[]; inicio: string | null; listos: Record<string, string>; reciente: string } | null;
     if (!q?.inicio || !q.sucursales.length) return json(200, { ok: true, mensaje: 'Sin guías todavía' });
     const key = ((await rpc('effi_get_api_keys', {})) as { slug: string; api_key: string }[]).find((k) => k.slug === q.cuenta)?.api_key;
     if (!key) return json(200, { ok: true, mensaje: 'La cuenta no tiene llave de Effi' });
-    const effi = cliente(key, limite), resumen: Json = {};
+    const effi = cliente(key), resumen: Json = {}, hoy = Date.now();
 
-    const tramo = async (recurso: (typeof RECURSOS)[number], desde: number, hasta: number) => {
-      let n = 0;
-      for (const sucursal of q.sucursales) for (let p = 1, paginas = 1; p <= paginas; p++) {
-        const j = await effi(recurso, { sucursal, desde: dia(desde), hasta: `${dia(hasta)} 23:59:59`, por_pagina: 100, pagina: p });
-        paginas = Number(j.paginacion?.total_paginas) || 1;
-        const { ventas, ajustes } = leer(recurso, j.data ?? []);
-        if (ventas.length || ajustes.length) await rpc('documentos_guardar', { p_cuenta: q.cuenta, p_ventas: ventas, p_ajustes: ajustes });
-        n += (j.data ?? []).length;
-      }
-      return n;
-    };
-
-    // Primero lo reciente de todos los documentos; después, con el tiempo que quede, la historia.
-    const hoy = Date.now(), inicio = Date.parse(q.inicio), reciente = Math.max(Date.parse(q.reciente), inicio);
-    const avance: Record<string, number> = {};
-    for (const recurso of RECURSOS) {
+    for (const [i, recurso] of RECURSOS.entries()) {
+      const limite = Date.now() + (fin - Date.now()) / (RECURSOS.length - i); // lo que no use uno le queda a los siguientes
+      let n = 0, avanzo = false;
+      const anotar = (desde: string | null, error: string | null, negado = false) =>
+        rpc('documentos_anotar', { p_cuenta: q.cuenta, p_recurso: recurso, p_desde: desde, p_negado: negado, p_error: error });
       try {
-        let n = 0;
-        for (let h = hoy; h >= reciente; h -= TRAMO * DIA_MS) n += await tramo(recurso, Math.max(h - (TRAMO - 1) * DIA_MS, reciente), h);
-        await rpc('documentos_anotar', { p_cuenta: q.cuenta, p_recurso: recurso, p_desde: dia(reciente), p_negado: false, p_error: null });
-        avance[recurso] = Math.min(reciente, q.listos[recurso] ? Date.parse(q.listos[recurso]) : reciente);
+        for (const t of tramos(hoy, q.listos[recurso] ?? null, q.inicio, q.reciente)) {
+          for (const sucursal of q.sucursales) for (let p = 1, paginas = 1; p <= paginas; p++) {
+            const guia = recurso === 'factura_v' || recurso === 'remision_v' ? { guia_transporte: 1 } : {};
+            const j = await effi(limite, recurso, { sucursal, ...guia, desde: t.desde, hasta: `${t.hasta} 23:59:59`, por_pagina: 100, pagina: p });
+            paginas = Number(j.paginacion?.total_paginas) || 1;
+            const { ventas, ajustes } = leer(recurso, j.data ?? []);
+            if (ventas.length || ajustes.length) await rpc('documentos_guardar', { p_cuenta: q.cuenta, p_ventas: ventas, p_ajustes: ajustes });
+            n += (j.data ?? []).length;
+          }
+          await anotar(t.completo, null);
+          avanzo = true;
+        }
         resumen[recurso] = n;
       } catch (e) {
-        if (e instanceof SinTiempo) throw e;
-        const m = String(e instanceof Error ? e.message : e);
-        await rpc('documentos_anotar', { p_cuenta: q.cuenta, p_recurso: recurso, p_desde: null, p_negado: e instanceof Negado, p_error: m });
+        const m = e instanceof SinTiempo ? 'sin tiempo: sigue en la próxima pasada' : String(e instanceof Error ? e.message : e);
+        // Quedarse sin tiempo con lo reciente ya leído no es una falla: solo falta historia.
+        if (!(e instanceof SinTiempo && avanzo)) await anotar(null, m, e instanceof Negado);
         resumen[recurso] = e instanceof Negado ? 'sin permiso' : m.slice(0, 160);
       }
     }
-    for (const recurso of RECURSOS) for (let h = avance[recurso]; h !== undefined && h > inicio;) {
-      const d = Math.max(h - TRAMO * DIA_MS, inicio);
-      resumen[recurso] += await tramo(recurso, d, h);
-      await rpc('documentos_anotar', { p_cuenta: q.cuenta, p_recurso: recurso, p_desde: dia(d), p_negado: false, p_error: null });
-      h = d;
-    }
     return json(200, { ok: true, resumen });
   } catch (e) {
-    if (e instanceof SinTiempo) return json(200, { ok: true, mensaje: 'Sigue en la próxima pasada' });
     const m = String(e instanceof Error ? e.message : e).slice(0, 200);
     console.error('pedidos-documentos', m);
     return json(500, { ok: false, mensaje: m });

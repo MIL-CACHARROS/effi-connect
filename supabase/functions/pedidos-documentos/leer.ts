@@ -33,3 +33,22 @@ export function leer(recurso: Recurso, filas: Json[]): { ventas: Venta[]; ajuste
   }
   return { ventas, ajustes: ajustes.filter((a) => a.id_ref > 0) };
 }
+
+export type Tramo = { desde: string; hasta: string; completo: string | null };
+const DIA_MS = 86_400_000, TRAMO = 10;
+const dia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Qué fechas leer, en orden: lo último, la historia que falta (del más nuevo al más viejo) y, si ya está completa, 75 días otra vez.
+ *  `completo` = al terminar ese tramo la copia va completa desde ese día. */
+export function tramos(hoy: number, listo: string | null, inicio: string, reciente: string): Tramo[] {
+  const tope = Date.parse(inicio), r: Tramo[] = [];
+  let h = Math.max(hoy - TRAMO * DIA_MS, tope);
+  r.push({ desde: dia(h), hasta: dia(hoy), completo: listo ? null : dia(h) });
+  if (listo && listo <= inicio) {
+    for (const fin = Math.max(Date.parse(reciente), tope); h > fin;) { const d = Math.max(h - TRAMO * DIA_MS, fin); r.push({ desde: dia(d), hasta: dia(h), completo: null }); h = d; }
+    return r;
+  }
+  if (listo) h = Math.min(h, Date.parse(listo));
+  while (h > tope) { const d = Math.max(h - TRAMO * DIA_MS, tope); r.push({ desde: dia(d), hasta: dia(h), completo: dia(d) }); h = d; }
+  return r;
+}

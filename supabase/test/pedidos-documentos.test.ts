@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leer } from '../functions/pedidos-documentos/leer.ts';
+import { leer, tramos } from '../functions/pedidos-documentos/leer.ts';
 
 const doc = { sucursal: '5', id: '10', id_transaccion: 'PRU-10', fecha_trans: '2026-08-05 15:00:00', total: '100000.0000', vigente: '1', fecha_anular: null, nombre_cliente: 'Persona Inventada' };
 const base = { sucursal: 5, id: 10, numero: 'PRU-10', fecha: '2026-08-05T15:00:00Z', vigente: true };
@@ -17,5 +17,16 @@ describe('documentos de Effi de cada pedido', () => {
   });
   it('los anulados quedan marcados', () => {
     expect(leer('factura_v', [{ ...doc, vigente: '0' }, { ...doc, fecha_anular: '2026-08-06 10:00:00' }]).ventas.map((v) => v.vigente)).toEqual([false, false]);
+  });
+  it('la historia avanza por tramos y sigue donde quedó', () => {
+    const hoy = Date.parse('2026-08-31T12:00:00Z');
+    expect(tramos(hoy, null, '2026-08-05', '2026-06-17')).toEqual([
+      { desde: '2026-08-21', hasta: '2026-08-31', completo: '2026-08-21' },
+      { desde: '2026-08-11', hasta: '2026-08-21', completo: '2026-08-11' },
+      { desde: '2026-08-05', hasta: '2026-08-11', completo: '2026-08-05' }]);
+    expect(tramos(hoy, '2026-08-11', '2026-08-05', '2026-06-17').map((t) => t.desde)).toEqual(['2026-08-21', '2026-08-05']);
+    // Completa: relee lo reciente sin tocar hasta dónde va.
+    const otra = tramos(hoy, '2026-01-01', '2026-01-01', '2026-06-17');
+    expect(otra.at(-1)).toEqual({ desde: '2026-06-17', hasta: '2026-06-22', completo: null });
   });
 });
