@@ -264,7 +264,7 @@ async function buscarGrupos(clave: string) {
     const filas = [...vistos].map(([chat_id, { tipo, titulo }]) => ({ chat_id, tipo, titulo, visto_en: new Date().toISOString() }));
     if (filas.length) {
       // Las personas nuevas entran con su saludo; a las que ya estaban no se les toca la frase.
-      const nuevas = filas.filter((f) => f.tipo === 'persona').map((f) => ({ ...f, voz_texto: `${vistos.get(f.chat_id)!.nombre}, te envío este informe para que lo analices, nos puedas orientar y tomemos las mejores decisiones.` }));
+      const nuevas = filas.filter((f) => f.tipo === 'persona').map((f) => ({ ...f, voz_texto: `${vistos.get(f.chat_id)!.nombre}, ¿qué más pues? Ahí te mando cómo va el negocio. Échale una miradita y me cuentas qué ves, ¿sí?` }));
       if (nuevas.length) await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates' }, body: JSON.stringify(nuevas) });
       await sb('tg_grupos?on_conflict=chat_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(filas) });
     }

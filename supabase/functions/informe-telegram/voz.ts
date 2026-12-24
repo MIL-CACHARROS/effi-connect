@@ -4,12 +4,12 @@ import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 // Voz propia: Google pide poner el acento al crear la voz y dejar en el estilo solo el tono de la frase.
-const DISENO = 'A friendly professional woman in her mid 30s from Medellín, Colombia, with an authentic, clearly recognizable paisa (Antioquia) accent and its gentle sing-song melody. '
-  + 'Warm, courteous and well-spoken, with a soft natural timbre, like a trusted colleague leaving a voice note.';
-const TONO = 'warm, courteous and conversational, unhurried';
+const DISENO = 'A down-to-earth, cheerful woman in her mid 30s from Medellín, Colombia, with an authentic, clearly recognizable paisa (Antioquia) accent and its gentle sing-song melody. '
+  + 'Relaxed, warm and spontaneous, with a natural timbre and small natural pauses, like a close friend leaving a quick WhatsApp voice note. Never an announcer, never reading.';
+const TONO = 'relaxed, warm and spontaneous, like chatting with a friend';
 // Reserva, si la voz propia no está disponible: una voz de catálogo con el acento pedido en el estilo.
 const RESERVA = 'Sulafat';
-const ESTILO = 'Warm, courteous and spontaneous, like a professional woman from Medellín, Colombia leaving a voice note for a colleague she respects. '
+const ESTILO = 'Relaxed, warm and spontaneous, like a woman from Medellín, Colombia leaving a quick voice note for a friend. '
   + 'Paisa accent with its gentle sing-song melody. Not an announcer, not reading.';
 // Se prueba en orden, primero el más expresivo: Google cambia modelos y cupos seguido.
 const MODELOS = (Deno.env.get('GEMINI_VOZ_MODELO') ?? 'gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts')
@@ -48,7 +48,7 @@ export async function crearVoz(llave: string): Promise<string> {
   for (const language_code of ['es-CO', 'es-US']) { // la documentación no dice si acepta es-CO
     const res = await fetch(`${API}/voices`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify({ store: true, voice: { model: 'gemini-3.8-flash-tts', type: 'prompted', display_name: 'Informe paisa formal', gender: 'female', language_code, prompted: { input: DISENO } } }),
+      body: JSON.stringify({ store: true, voice: { model: 'gemini-3.8-flash-tts', type: 'prompted', display_name: 'Informe paisa natural', gender: 'female', language_code, prompted: { input: DISENO } } }),
     });
     const j = await res.json().catch(() => null);
     const id = j?.id ?? j?.voice?.id;
@@ -78,7 +78,7 @@ export async function hablar(llave: string, frase: string, vozId: string | null)
       const res = await fetch(`${API}/models/${modelo}:generateContent`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': llave }, signal: AbortSignal.timeout(Math.min(20_000, queda)),
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [esNuevo(modelo) ? { text: frase, speechMetadata: { style: estilo } } : { text: `Di con acento paisa de Medellín, Colombia, con voz cálida, natural y trato formal, como una nota de voz a un colega: ${frase}` }] }],
+          contents: [{ role: 'user', parts: [esNuevo(modelo) ? { text: frase, speechMetadata: { style: estilo } } : { text: `Di con acento paisa de Medellín, Colombia, con voz cálida, relajada y espontánea, como una nota de voz a un amigo: ${frase}` }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: { voiceConfig: esNuevo(modelo) ? { voice: voz } : { prebuiltVoiceConfig: { voiceName: voz } } },

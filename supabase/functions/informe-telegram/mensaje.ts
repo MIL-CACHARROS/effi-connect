@@ -77,16 +77,19 @@ export function armarMensaje(e: Entrada): string {
   const partes: string[] = [], va = (s: Seccion) => !e.secciones || e.secciones.includes(s);
   const v = e.ventasDia.kpis.ventas ?? 0;
 
-  partes.push(`${e.prueba ? '🧪 <i>Mensaje de prueba</i>\n' : ''}📊 <b>${esc(e.empresa)}</b>\n${semana[0]!.toUpperCase()}${semana.slice(1)} ${nDia} de ${mes}${e.parcial ? ' (hasta ahora)' : ''}`);
+  // Una frase de entrada. Con el día a medias no se opina: la comparación engaña.
+  const previo = e.semanaPasada?.kpis.ventas ?? 0, dif = previo > 0 ? Math.round(((v - previo) / previo) * 100) : null;
+  const animo = !va('ventas') || e.parcial || dif === null ? '' : dif > 0 ? ` Nos fue mejor que el ${semana} pasado 🙌` : dif < 0 ? ` Estuvo más flojito que el ${semana} pasado.` : ` Quedamos igualitos al ${semana} pasado.`;
+  partes.push(`${e.prueba ? '🧪 <i>Mensaje de prueba</i>\n' : ''}Hola, ¿qué más pues? 👋 Mirá cómo ${e.parcial ? 'va' : 'le fue a'} <b>${esc(e.empresa)}</b> ${e.parcial ? 'hoy' : 'el'} ${semana} ${nDia} de ${mes}${e.parcial ? ' (hasta ahora)' : ''}.${animo}`);
 
   // Ventas del día
   const l = [`💰 <b>Ventas del día: ${plata(v)}</b>`];
-  if (e.ventasDia.kpis.documentos) l.push(`${num(e.ventasDia.kpis.documentos)} ventas · promedio ${plata(v / e.ventasDia.kpis.documentos)}`);
+  if (e.ventasDia.kpis.documentos) l.push(e.ventasDia.kpis.documentos === 1 ? 'Fue una sola venta' : `Fueron ${num(e.ventasDia.kpis.documentos)} ventas, de a ${plata(v / e.ventasDia.kpis.documentos)} en promedio`);
   const antes = e.semanaPasada?.kpis.ventas ?? 0, c = cambio(v, antes);
   if (c) l.push(`${c} el ${semana} pasado (${plata(antes)}${e.parcial ? ', día completo' : ''})`);
   if (e.ventasDia.sucursales.length > 1) for (const s of e.ventasDia.sucursales.slice(0, 6)) l.push(`• ${corto(s.nombre)}: ${plata(s.valor)}`);
   // Con un solo artículo genérico (empresas que no llevan inventario en Effi) la lista no dice nada.
-  if ((e.mas_vendidos?.length ?? 0) > 1) l.push('Lo más vendido:', ...e.mas_vendidos!.map((x) => `• ${corto(x.nombre, 40)}: ${num(x.unidades)} und · ${plata(x.total)}`));
+  if ((e.mas_vendidos?.length ?? 0) > 1) l.push('Lo que más salió:', ...e.mas_vendidos!.map((x) => `• ${corto(x.nombre, 40)}: ${num(x.unidades)} und · ${plata(x.total)}`));
   const { descuentos: desc = 0, devoluciones: dev = 0 } = e.ventasDia.kpis;
   if (desc > 0 || dev > 0) l.push([...(desc > 0 ? [`Descuentos: ${plata(desc)}`] : []), ...(dev > 0 ? [`Devoluciones: ${plata(dev)}`] : [])].join(' · '));
   if (va('ventas')) partes.push(l.join('\n'));
@@ -195,9 +198,9 @@ export function armarMensaje(e: Entrada): string {
   if (va('agotados') && d.por_agotarse.n) o.push(`⏳ <b>${num(d.por_agotarse.n)} se acaban en 7 días o menos.</b> Por ejemplo: ${d.por_agotarse.top.map((x) => `${corto(x.nombre, 40)} (quedan ${num(x.stock)})`).join('; ')}`);
   if (va('quietos') && d.quietos?.n) o.push(`🐢 <b>${num(d.quietos.n)} productos sin ventas en 90 días</b>${d.quietos.valor > 0 ? `, con ${plata(d.quietos.valor)} quietos` : ''}. Sirven para una promoción`);
   if (va('cartera')) for (const a of e.alertas.slice(0, 4)) o.push(`⚠️ ${corto(a.titulo, 60)}: ${num(a.cantidad)}`);
-  if (o.length) partes.push(`💡 <b>Para mejorar</b>\n${o.join('\n')}`);
+  if (o.length) partes.push(`💡 <b>Ojo con esto</b>\n${o.join('\n')}`);
 
-  if (partes.length === 1) partes.push('Hoy no hay novedades en lo que recibe este grupo.');
+  partes.push(partes.length === 1 ? 'Hoy no hay novedades por acá. ¡Que estén muy bien!' : 'Y eso es todo por ahora. ¡Que rinda mucho! 💪');
 
   return partes.join('\n\n');
 }

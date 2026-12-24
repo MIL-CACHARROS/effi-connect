@@ -31,7 +31,7 @@ describe('informe de Telegram', () => {
   it('trae ventas, metas, cambios y oportunidades', () => {
     const t = armarMensaje(base());
     expect(t).toContain('Tienda &lt;Demo&gt; &amp; Cía');
-    expect(t).toContain('Domingo 20 de diciembre');
+    expect(t).toContain('el domingo 20 de diciembre. Nos fue mejor que el domingo pasado');
     expect(t).toContain('🔼 10% más que el domingo pasado');
     expect(t).toContain('🔻 20% menos que los mismos días del mes pasado');
     // 20 M en 20 días → 31 M a fin de mes: no alcanza 42 M. Faltan 22 M en 11 días.
@@ -51,7 +51,7 @@ describe('informe de Telegram', () => {
     e.datos = { metas: [], categorias: e.datos.categorias, agotados: { n: 0, top: [] }, por_agotarse: { n: 0, top: [] }, quietos: null };
     const t = armarMensaje(e);
     expect(t).toContain('(hasta ahora)');
-    expect(t).not.toMatch(/pasado|Subió|Para mejorar/);
+    expect(t).not.toMatch(/pasado|Subió|Ojo con esto/);
     expect(t).toContain('Todavía no hay metas');
   });
   it('logística: trae lo que hay que hacer y calla si la empresa no usa guías', () => {
@@ -90,9 +90,9 @@ describe('informe de Telegram', () => {
   it('ventas: lo más vendido, descuentos y devoluciones', () => {
     const e = base(); e.secciones = ['ventas']; e.ventasDia.kpis.descuentos = 50;
     e.mas_vendidos = [{ nombre: 'Vaso', unidades: 3, total: 90 }, { nombre: 'Plato', unidades: 1, total: 10 }];
-    expect(armarMensaje(e)).toContain('Lo más vendido:\n• Vaso: 3 und · $ 90\n• Plato: 1 und · $ 10\nDescuentos: $ 50\n');
+    expect(armarMensaje(e)).toContain('Lo que más salió:\n• Vaso: 3 und · $ 90\n• Plato: 1 und · $ 10\nDescuentos: $ 50\n');
     e.mas_vendidos = [{ nombre: 'GENÉRICO', unidades: 3, total: 90 }];
-    expect(armarMensaje(e)).not.toContain('Lo más vendido');
+    expect(armarMensaje(e)).not.toContain('Lo que más salió');
   });
   it('contabilidad: los movimientos entre cajas no se muestran como pagos', () => {
     const contabilidad = { entro: 1000, salio: 400, compras_mes: 900, compras_antes: 1000, egresos: [{ nombre: 'RECOGIDA DE DINERO', valor: 999 }, { nombre: 'CIERRE DE CAJA', valor: 500 }, { nombre: 'ARRIENDO', valor: 100 }, { nombre: 'NÓMINA', valor: 300 }] };
@@ -105,10 +105,10 @@ describe('informe de Telegram', () => {
   it('cada grupo recibe solo lo que tiene marcado', () => {
     const inv = armarMensaje({ ...base(), secciones: ['agotados'] });
     expect(inv).toContain('agotados');
-    expect(inv).not.toMatch(/Ventas del día|sin ventas en 90|Metas|Subió|Te deben|proveedores|Cajas/);
+    expect(inv).not.toMatch(/Ventas del día|Nos fue|sin ventas en 90|Metas|Subió|Te deben|proveedores|Cajas/);
     const ventas = armarMensaje({ ...base(), secciones: ['ventas'] });
     expect(ventas).toContain('Ventas del día');
-    expect(ventas).not.toMatch(/Metas|Subió|Para mejorar/);
+    expect(ventas).not.toMatch(/Metas|Subió|Ojo con esto/);
     expect(armarMensaje({ ...base(), parcial: true, secciones: ['cambios'] })).toContain('no hay novedades');
   });
   it('la tienda en línea sale de su sucursal; sin esa sucursal no se inventa', () => {
