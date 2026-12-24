@@ -1,5 +1,5 @@
 // Llamadas de alerta por Telegram con CallMeBot (servicio externo). Sin red ni base: solo cifras → alertas y textos, para poder probarlo.
-// A CallMeBot y a la voz solo les llega la frase corta: nunca cifras, nombres de clientes ni productos. El detalle va por el bot de la empresa.
+// A CallMeBot y a la voz solo les llega la frase corta, con el nombre de quien la recibe: nunca cifras, nombres de clientes ni productos. El detalle va por el bot de la empresa.
 
 export const MAX_DIA = 5;            // avisos por día a cada persona, entre todas las empresas
 export const DESDE = 8, HASTA = 20;  // hora local en la que se puede llamar
@@ -75,13 +75,20 @@ const delUsuario = (previas: Previa[], usuario: string) => previas.filter((x) =>
 export const falta = (que: string, personas: Persona[], previas: Previa[], cuenta: string, desde: string) =>
   personas.some((p) => p.avisos.includes(que) && !delUsuario(previas, p.usuario).some((x) => x.cuenta === cuenta && x.fecha >= desde && x.claves.includes(que)));
 
-export function frase(as: Alerta[]): string {
+// Cómo se le dice a cada persona: el nombre con el que empieza su nota de voz del informe («Ana, ¿cómo vas?…»), que el dueño escribe en el panel.
+export function nombreDe(vozTexto: string | null | undefined): string | null {
+  const n = /^\s*(?:hola,?\s+)?(\p{L}+(?: \p{L}+){0,3}),\s*¿/iu.exec(vozTexto ?? '')?.[1] ?? null;
+  return n && !/^(hola|buenas|buenos|equipo)\b/i.test(n) ? n : null;
+}
+const saludo = (nombre?: string | null) => `${nombre || 'Hola'}, ¿cómo vas?`;
+
+export function frase(as: Alerta[], nombre?: string | null): string {
   const t = as.map((a) => a.habla).filter(Boolean);
   const lista = t.length > 1 ? `${t.slice(0, -1).join(', ')} y ${t[t.length - 1]}` : t[0] ?? '';
-  return `Hola, ¿cómo vas? Vea, ponele cuidado a esto: ${lista}. Abajito te dejo el detalle, ¿listo?`;
+  return `${saludo(nombre)} Vea, ponele cuidado a esto: ${lista}. Abajito te dejo el detalle, ¿listo?`;
 }
 export const detalle = (empresa: string, as: Alerta[]) => `📞 <b>Ojo con esto en ${esc(empresa)}</b>\n\n${as.map((a) => a.detalle).filter(Boolean).join('\n\n')}`;
-export const FRASE_PRUEBA = 'Hola, ¿cómo vas? Vea, esta es una notica de prueba. Si me escuchás bien, ya quedó, ¿listo?';
+export const frasePrueba = (nombre?: string | null) => `${saludo(nombre)} Vea, esta es una notica de prueba. Si me escuchás bien, ya quedó, ¿listo?`;
 
 // audio = dirección del MP3 con la voz propia; sin él, CallMeBot lee el texto con una voz de Google.
 export function direccion(usuario: string, texto: string, audio: string | null): string {
