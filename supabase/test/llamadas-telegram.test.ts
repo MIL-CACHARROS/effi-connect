@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertas, detalle, direccion, enHorario, falta, frase, leerRespuesta, repartir, type Situacion } from '../functions/informe-telegram/llamadas.ts';
+import { alertas, detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, type Situacion } from '../functions/informe-telegram/llamadas.ts';
 
 const HOY = '2026-12-24';
 const calma = (): Situacion => ({ informe_fallo: null, envios: { novedades: 3, en_oficina: 4 }, umbral_envios: 15, agotados: [{ nombre: 'Vaso', u30: 5 }], ventas: { hoy: 90, antes: 100 }, pagos: null, cartera: null, cajas: 0, moneda: 'COP' });
@@ -51,6 +51,14 @@ describe('llamadas de alerta', () => {
     expect(d).not.toContain('CONSUMIDOR');
     expect(alertas(s, [{ fecha: '2026-12-22', claves }], HOY).map((x) => x.clave)).toEqual(['cajas']);
     expect(alertas({ ...s, pagos: { vence_semana: 0, vencido: 9 }, cartera: { mas_90: 0, vencido: 9, quienes: [] }, cajas: 0 }, [], HOY)).toEqual([]);
+  });
+  it('saluda por el nombre con el que empieza la nota de voz del informe', () => {
+    expect(['Ana, ¿cómo vas? Vea…', 'Hola Ana, ¿cómo vas?', 'ANA LUCÍA, ¿cómo vas?', 'Hola, ¿cómo van?', 'Hola equipo, ¿cómo van?', 'Ahí te dejo el informe, miralo', '', null].map(nombreDe))
+      .toEqual(['Ana', 'Ana', 'ANA LUCÍA', null, null, null, null, null]);
+    const a = alertas(mal(), [], HOY);
+    expect(frase(a, 'Ana')).toMatch(/^Ana, ¿cómo vas\? Vea/);
+    expect(frase(a, null)).toMatch(/^Hola, ¿cómo vas\? Vea/);
+    expect(frasePrueba('Ana')).toMatch(/^Ana, ¿cómo vas\?/);
   });
   it('solo de 8 a. m. a 8 p. m.', () => {
     expect([7, 8, 19, 20].map(enHorario)).toEqual([false, true, true, false]);

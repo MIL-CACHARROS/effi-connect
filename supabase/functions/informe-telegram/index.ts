@@ -23,7 +23,7 @@
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { crearVoz, hablar } from './voz.ts';
-import { detalle, direccion, enHorario, falta, frase, FRASE_PRUEBA, leerRespuesta, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
+import { detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -373,7 +373,7 @@ async function fila() {
   while (Date.now() < limite) {
     const [t] = await rpc('tg_llamada_tomar', {}) as { id: string; usuario: string; texto: string | null; tiene_audio: boolean }[];
     if (!t) break;
-    const { r } = await marcar(t.usuario, t.texto ?? FRASE_PRUEBA, t.tiene_audio ? t.id : null);
+    const { r } = await marcar(t.usuario, t.texto ?? frasePrueba(), t.tiene_audio ? t.id : null);
     await rpc('tg_llamada_resultado', { p_id: t.id, p_usuario: t.usuario, p_ok: r.ok, p_saturado: r.saturado, p_mensaje: r.mensaje });
     hechos++;
   }
@@ -386,10 +386,16 @@ async function audioLlamada(id: string): Promise<Response> {
   return new Response(Uint8Array.from(atob(l.audio), (c) => c.charCodeAt(0)), { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' } });
 }
 
+// A cada persona se le habla por su nombre. Sin nombre (o si no se puede leer), el saludo es «Hola».
+async function nombres(): Promise<Map<number, string | null>> {
+  const g: D[] = await sb('tg_grupos?tipo=eq.persona&select=chat_id,voz_texto').catch((e) => { console.error('nombres', texto(e)); return []; });
+  return new Map(g.map((x) => [x.chat_id, nombreDe(x.voz_texto)]));
+}
+
 async function llamadas() {
   const [[a], personas, clave] = await Promise.all([sb('tg_llamadas_ajustes?select=activo,envios'), sb('tg_llamadas_personas?select=chat_id,usuario,avisos') as Promise<Persona[]>, rpc('tg_clave', {})]);
   if (!a?.activo || !personas.length || !clave) return { omitido: 'apagado' };
-  const [cuentas, keys] = await Promise.all([cuentasTienda(), llaves()]);
+  const [cuentas, keys, como] = await Promise.all([cuentasTienda(), llaves(), nombres()]);
   const resumen: Record<string, string> = {};
   for (const c of cuentas) { // una tras otra: el tope del día de cada persona es entre todas
     const local = horaLocal(c), hoy = local.slice(0, 10), hora = Number(local.slice(11, 13));
@@ -418,7 +424,10 @@ async function llamadas() {
     }, personas, previas, c.slug, hoy);
     if (!grupos.length) { resumen[c.slug] = 'sin novedades'; continue; }
     const tanda = crypto.randomUUID();
-    const r = await Promise.all(grupos.map((g) => timbrar(clave, g.personas, frase(g.alertas), detalle(c.nombre, g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
+    // Mismo aviso y mismo nombre = un solo audio.
+    const envios_ = grupos.flatMap((g) => [...new Set(g.personas.map((p) => como.get(p.chat_id) ?? null))]
+      .map((nombre) => ({ alertas: g.alertas, nombre, personas: g.personas.filter((p) => (como.get(p.chat_id) ?? null) === nombre) })));
+    const r = await Promise.all(envios_.map((g) => timbrar(clave, g.personas, frase(g.alertas, g.nombre), detalle(c.nombre, g.alertas), { cuenta: c.slug, fecha: hoy, claves: g.alertas.map((x) => x.clave), tanda })));
     resumen[c.slug] = `${r.length} avisos enviados`;
   }
   return resumen;
@@ -461,7 +470,7 @@ Deno.serve(async (req) => {
       const [p] = await sb(`tg_llamadas_personas?chat_id=eq.${chat}&select=usuario,chat_id`), clave = await rpc('tg_clave', {});
       if (!p || !clave) return json(400, { ok: false, mensaje: 'Primero guarda la clave del bot y el usuario de esa persona.' });
       vozFallo = null;
-      return json(200, await timbrar(clave, [p], FRASE_PRUEBA, null, { cuenta: null, fecha: new Date().toISOString().slice(0, 10), claves: [] }));
+      return json(200, await timbrar(clave, [p], frasePrueba((await nombres()).get(p.chat_id)), null, { cuenta: null, fecha: new Date().toISOString().slice(0, 10), claves: [] }));
     }
     if (b.accion === 'buscar') {
       const clave = await rpc('tg_clave', {});
