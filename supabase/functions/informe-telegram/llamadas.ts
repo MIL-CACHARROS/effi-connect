@@ -1,20 +1,23 @@
 // Llamadas de alerta por Telegram con CallMeBot (servicio externo). Sin red ni base: solo cifras → alertas y textos, para poder probarlo.
 // A CallMeBot y a la voz solo les llega la frase corta: nunca cifras, nombres de clientes ni productos. El detalle va por el bot de la empresa.
 
-export const MAX_DIA = 5;            // llamadas por día, entre todas las empresas
+export const MAX_DIA = 5;            // avisos por día a cada persona, entre todas las empresas
 export const DESDE = 8, HASTA = 20;  // hora local en la que se puede llamar
 const HORA_VENTAS = 17;              // antes, comparar un día a medias con uno completo engaña
 const VENTAS_BAJAS = 0.4;            // menos del 40 % del mismo día de la semana pasada
 const SE_VENDE_MUCHO = 30;           // unidades en 30 días
 
 export type Alerta = { clave: string; habla: string; detalle: string };
-export type Previa = { fecha: string; claves: string[] };
+export type Previa = { fecha: string; claves: string[]; cuenta?: string | null; tanda?: string; usuarios?: string[] };
 export type Situacion = {
   informe_fallo: string | null;
   envios: { novedades: number; en_oficina: number } | null;
   umbral_envios: number;
   agotados: { nombre: string; u30: number }[];
   ventas: { hoy: number; antes: number } | null;
+  pagos: { vence_semana: number; vencido: number } | null;                    // a proveedores
+  cartera: { mas_90: number; vencido: number; quienes: { nombre: string; valor: number }[] } | null;
+  cajas: number;                                                              // abiertas hace más de un día
   moneda: string;
 };
 
@@ -23,7 +26,7 @@ export const tocaVentas = (hora: number) => hora >= HORA_VENTAS;
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// Cada tema llama una vez al día; un mismo producto agotado, una vez por semana.
+// Cada tema llama una vez al día; un mismo producto agotado, los pagos y la cartera, una vez por semana.
 export function alertas(s: Situacion, previas: Previa[], hoy: string): Alerta[] {
   const hechas = new Set(previas.filter((p) => p.fecha === hoy).flatMap((p) => p.claves)), semana = new Set(previas.flatMap((p) => p.claves));
   const plata = (x: number) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: s.moneda, maximumFractionDigits: 0 }).format(x).replace(/\u00a0/g, ' ');
@@ -40,22 +43,37 @@ export function alertas(s: Situacion, previas: Previa[], hoy: string): Alerta[] 
   if (s.ventas && s.ventas.antes > 0 && s.ventas.hoy < s.ventas.antes * VENTAS_BAJAS && !hechas.has('ventas')) {
     r.push({ clave: 'ventas', habla: 'hoy las ventas van muy bajitas', detalle: `📉 Hoy van ${plata(s.ventas.hoy)}. El mismo día de la semana pasada cerró en ${plata(s.ventas.antes)}` });
   }
+  if (s.pagos && s.pagos.vence_semana > 0 && !semana.has('pagos')) {
+    r.push({ clave: 'pagos', habla: 'esta semana se vencen pagos a proveedores', detalle: `📤 Esta semana se vencen ${plata(s.pagos.vence_semana)} a proveedores${s.pagos.vencido > 0 ? `. Ya vencido: ${plata(s.pagos.vencido)}` : ''}` });
+  }
+  if (s.cartera && s.cartera.mas_90 > 0 && !semana.has('cartera')) {
+    const q = s.cartera.quienes.filter((x) => x.valor > 0 && !/consumidor final/i.test(x.nombre)).slice(0, 3);
+    r.push({ clave: 'cartera', habla: 'hay clientes que deben hace rato', detalle: `💳 Te deben ${plata(s.cartera.mas_90)} hace más de 90 días. Todo lo vencido: ${plata(s.cartera.vencido)}${q.length ? `\nQuién más te debe:\n${q.map((x) => `• ${esc(x.nombre)}: ${plata(x.valor)}`).join('\n')}` : ''}` });
+  }
+  if (s.cajas > 0 && !hechas.has('cajas')) r.push({ clave: 'cajas', habla: 'hay cajas sin cerrar', detalle: `🧾 Cajas abiertas hace más de un día: ${s.cajas}` });
   return r;
 }
 
 // Cada persona recibe solo lo que tiene marcado. Quienes reciben lo mismo van juntos: una frase y un audio para todos.
 export type Persona = { chat_id: number; usuario: string; avisos: string[] };
 export const tema = (a: Alerta) => a.clave.split(':')[0]!;
-export function repartir(as: Alerta[], personas: Persona[]): { alertas: Alerta[]; personas: Persona[] }[] {
+export function repartir(s: Situacion, personas: Persona[], previas: Previa[], cuenta: string, hoy: string): { alertas: Alerta[]; personas: Persona[] }[] {
   const grupos = new Map<string, { alertas: Alerta[]; personas: Persona[] }>();
   for (const p of personas) {
-    const suyas = as.filter((a) => p.avisos.includes(tema(a)));
+    const antes = delUsuario(previas, p.usuario);
+    if (new Set(antes.filter((x) => x.fecha === hoy).map((x) => x.tanda)).size >= MAX_DIA) continue;
+    const suyas = alertas(s, antes.filter((x) => x.cuenta === cuenta), hoy).filter((a) => p.avisos.includes(tema(a)));
     if (!suyas.length) continue;
     const id = suyas.map((a) => a.clave).join('|'), g = grupos.get(id);
     if (g) g.personas.push(p); else grupos.set(id, { alertas: suyas, personas: [p] });
   }
   return [...grupos.values()];
 }
+// Los avisos de antes no guardaban a quién le llegaron: cuentan para todos.
+const delUsuario = (previas: Previa[], usuario: string) => previas.filter((x) => !x.usuarios?.length || x.usuarios.includes(usuario));
+// ¿Alguien espera todavía este tema? Si no, no se le pide a Effi.
+export const falta = (que: string, personas: Persona[], previas: Previa[], cuenta: string, desde: string) =>
+  personas.some((p) => p.avisos.includes(que) && !delUsuario(previas, p.usuario).some((x) => x.cuenta === cuenta && x.fecha >= desde && x.claves.includes(que)));
 
 export function frase(as: Alerta[]): string {
   const t = as.map((a) => a.habla).filter(Boolean);
@@ -75,7 +93,6 @@ export function direccion(usuario: string, texto: string, audio: string | null):
 }
 
 // CallMeBot responde siempre 200, también cuando falla: el motivo viene en el texto. Lo conocido se explica; el resto se guarda tal cual para poder verlo.
-export const MAX_INTENTOS = 4;
 const SATURADO = /flood|too many users making calls/i;
 const FALLAS: [RegExp, string][] = [
   [SATURADO, 'CallMeBot está saturado y se saltó la llamada'],
