@@ -6,8 +6,12 @@
 //     { accion: "buscar" }          → comprueba la clave del bot y busca los grupos donde lo agregaron y las personas que tocaron Iniciar.
 //     { accion: "vista", cuenta }   → devuelve el texto del informe completo sin enviarlo.
 //     { accion: "probar", cuenta, grupo } → le envía ya a ese grupo lo que tiene marcado de esa empresa, como prueba.
+//     { accion: "llamar", persona } → hace ya una llamada de prueba a esa persona (ver llamadas.ts).
 //   Con la cabecera x-sync-token (cron cada hora):
+//     { accion: "llamadas" }        → revisa si pasó algo serio y, si pasó, llama.
 //     { accion: "cron" }            → anota personas y grupos nuevos y envía lo que toque a esta hora. Uno por grupo, empresa y día; si falla, reintenta 2 horas.
+//
+// GET /functions/v1/informe-telegram/<id>.mp3 → audio de una llamada, para que CallMeBot lo reproduzca. Solo trae la frase, sin cifras.
 //
 // Las ventas se piden a Effi en el momento (MCP "indicadores"); los avisos salen de lo que ya guarda el asistente.
 // Para agregar una sección: 1) su nombre en `Seccion` y su texto en mensaje.ts, 2) sus cifras en `cifras`, 3) su casilla en
@@ -18,6 +22,7 @@
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
 import { crearVoz, hablar } from './voz.ts';
+import { alertas, detalle, direccion, enHorario, frase, FRASE_PRUEBA, leerRespuesta, MAX_DIA, tocaVentas, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -310,15 +315,82 @@ async function cron() {
   return resumen;
 }
 
+// ───────── Llamadas ─────────
+// El usuario va en la dirección: ningún error de red se registra ni se devuelve tal cual.
+async function timbrar(usuarios: string[], texto_: string, fila: { cuenta: string | null; fecha: string; claves: string[] }): Promise<{ ok: boolean; mensaje: string }> {
+  let audio: string | null = null;
+  try {
+    const llave = await rpc('tg_gemini', {});
+    if (llave) {
+      const b = new Uint8Array(await (await hablar(llave, texto_, await vozPropia(llave))).audio.arrayBuffer());
+      let bin = ''; for (let i = 0; i < b.length; i += 8192) bin += String.fromCharCode(...b.subarray(i, i + 8192));
+      audio = btoa(bin);
+    }
+  } catch (e) { console.error('voz de la llamada', texto(e)); } // sin voz propia, CallMeBot lee el texto
+  const id = crypto.randomUUID();
+  await sb('tg_llamadas', { method: 'POST', body: JSON.stringify({ id, ...fila, audio, mensaje: 'Llamando…' }) }); // se anota antes: si algo se corta, no se repite
+  const rs = await Promise.all(usuarios.map(async (usuario) => {
+    try {
+      const res = await fetch(direccion(usuario, texto_, audio && `${SUPABASE_URL}/functions/v1/informe-telegram/${id}.mp3`), { signal: AbortSignal.timeout(50_000) });
+      return { usuario, ...leerRespuesta(res.status, await res.text()) };
+    } catch { return { usuario, ok: false, mensaje: 'CallMeBot no confirmó la llamada a tiempo. Si no timbró, intenta otra vez en unos minutos.' }; }
+  }));
+  const malas = rs.filter((x) => !x.ok);
+  const r = { ok: !malas.length, mensaje: (malas.length ? malas : rs).map((x) => `${x.usuario}: ${x.mensaje}`).join(' · ') };
+  await sb(`tg_llamadas?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify(r) });
+  return r;
+}
+
+async function audioLlamada(id: string): Promise<Response> {
+  const [l] = await sb(`tg_llamadas?id=eq.${id}&select=audio`);
+  if (!l?.audio) return new Response('No existe', { status: 404 });
+  return new Response(Uint8Array.from(atob(l.audio), (c) => c.charCodeAt(0)), { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' } });
+}
+
+async function llamadas() {
+  const [[a], personas, clave] = await Promise.all([sb('tg_llamadas_ajustes?select=activo,envios'), sb('tg_llamadas_personas?select=chat_id,usuario') as Promise<{ chat_id: number; usuario: string }[]>, rpc('tg_clave', {})]);
+  if (!a?.activo || !personas.length || !clave) return { omitido: 'apagado' };
+  const [cuentas, keys] = await Promise.all([cuentasTienda(), llaves()]);
+  const resumen: Record<string, string> = {};
+  for (const c of cuentas) { // una tras otra: el tope del día es entre todas
+    const local = horaLocal(c), hoy = local.slice(0, 10), hora = Number(local.slice(11, 13));
+    if (!enHorario(hora)) continue;
+    await sb(`tg_llamadas?fecha=lt.${hoy}&audio=not.is.null`, { method: 'PATCH', body: JSON.stringify({ audio: null }) });
+    const previas: (Previa & { cuenta: string | null })[] = await sb(`tg_llamadas?fecha=gt.${sumarDias(hoy, -7)}&cuenta=not.is.null&select=fecha,claves,cuenta`);
+    if (previas.filter((p) => p.fecha === hoy).length >= MAX_DIA) { resumen[c.slug] = 'tope del día'; continue; }
+    const key = keys.find((k) => k.slug === c.slug)?.api_key;
+    const falla = (que: string) => (e: unknown) => { console.error('llamadas', que, c.slug, texto(e)); return null; };
+    const mcp = key ? new Mcp(key) : null;
+    const listo = mcp ? await mcp.iniciar().then(() => true, () => false) : false;
+    const espera = new Date(Date.now() - 10 * 60_000).toISOString();
+    const [informe] = await sb(`tg_envios?cuenta=eq.${c.slug}&fecha=eq.${hoy}&ok=eq.false&intento_en=lt.${espera}&select=mensaje&limit=1`);
+    const envios = listo ? await logistica(mcp!, hoy).catch(falla('envios')) : null;
+    const ventas = listo && tocaVentas(hora)
+      ? await Promise.all([mcp!.ventas(hoy, hoy), mcp!.ventas(sumarDias(hoy, -7), sumarDias(hoy, -7))]).then(([x, y]) => ({ hoy: x.kpis.ventas ?? 0, antes: y.kpis.ventas ?? 0 })).catch(falla('ventas')) : null;
+    const datos: Datos | null = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: hoy }).catch(falla('inventario'));
+    const nuevas = alertas({
+      informe_fallo: informe ? informe.mensaje ?? '' : null, envios: envios ?? null, umbral_envios: a.envios,
+      agotados: datos?.agotados.top ?? [], ventas, moneda: c.divisa || 'COP',
+    }, previas.filter((p) => p.cuenta === c.slug), hoy);
+    if (!nuevas.length) { resumen[c.slug] = 'sin novedades'; continue; }
+    // Primero el detalle: si la llamada falla, igual queda avisado.
+    for (const p of personas) await enviar(clave, p.chat_id, detalle(c.nombre, nuevas)).catch(falla('detalle'));
+    resumen[c.slug] = (await timbrar(personas.map((p) => p.usuario), frase(nuevas), { cuenta: c.slug, fecha: hoy, claves: nuevas.map((x) => x.clave) })).ok ? 'llamada hecha' : 'la llamada falló';
+  }
+  return resumen;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  const mp3 = /\/([0-9a-f-]{36})\.mp3$/.exec(new URL(req.url).pathname);
+  if (mp3 && (req.method === 'GET' || req.method === 'HEAD')) return await audioLlamada(mp3[1]!).catch(() => new Response('No disponible', { status: 500 }));
   if (req.method !== 'POST') return json(405, { ok: false, mensaje: 'Solo POST' });
   try {
     const b: D = await req.json().catch(() => ({}));
     const sync = req.headers.get('x-sync-token');
     if (sync) {
       if (!(await rpc('effi_check_sync_token', { p_token: sync }))) return json(401, { ok: false, mensaje: 'Token inválido' });
-      return json(200, { ok: true, resumen: await cron() });
+      return json(200, { ok: true, resumen: b.accion === 'llamadas' ? await llamadas() : await cron() });
     }
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     const dueno = token ? await rpc('app_es_owner', {}, token, req.headers.get('apikey') || ANON_ENV).catch(() => false) : false;
@@ -339,6 +411,13 @@ Deno.serve(async (req) => {
       const saludo = await saludar(clave, destino.chat_id);
       await enviar(clave, destino.chat_id, t);
       return json(200, { ok: true, ...saludo });
+    }
+    if (b.accion === 'llamar') {
+      const chat = /^\d+$/.test(String(b.persona)) ? String(b.persona) : '0';
+      const [p] = await sb(`tg_llamadas_personas?chat_id=eq.${chat}&select=usuario`);
+      if (!p) return json(400, { ok: false, mensaje: 'Primero guarda el usuario de esa persona.' });
+      vozFallo = null;
+      return json(200, await timbrar([p.usuario], FRASE_PRUEBA, { cuenta: null, fecha: new Date().toISOString().slice(0, 10), claves: [] }));
     }
     if (b.accion === 'buscar') {
       const clave = await rpc('tg_clave', {});

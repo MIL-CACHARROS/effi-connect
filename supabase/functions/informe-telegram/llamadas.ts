@@ -1,0 +1,67 @@
+// Llamadas de alerta por Telegram con CallMeBot (servicio externo). Sin red ni base: solo cifras → alertas y textos, para poder probarlo.
+// A CallMeBot y a la voz solo les llega la frase corta: nunca cifras, nombres de clientes ni productos. El detalle va por el bot de la empresa.
+
+export const MAX_DIA = 5;            // llamadas por día, entre todas las empresas
+export const DESDE = 8, HASTA = 20;  // hora local en la que se puede llamar
+const HORA_VENTAS = 17;              // antes, comparar un día a medias con uno completo engaña
+const VENTAS_BAJAS = 0.4;            // menos del 40 % del mismo día de la semana pasada
+const SE_VENDE_MUCHO = 30;           // unidades en 30 días
+
+export type Alerta = { clave: string; habla: string; detalle: string };
+export type Previa = { fecha: string; claves: string[] };
+export type Situacion = {
+  informe_fallo: string | null;
+  envios: { novedades: number; en_oficina: number } | null;
+  umbral_envios: number;
+  agotados: { nombre: string; u30: number }[];
+  ventas: { hoy: number; antes: number } | null;
+  moneda: string;
+};
+
+export const enHorario = (hora: number) => hora >= DESDE && hora < HASTA;
+export const tocaVentas = (hora: number) => hora >= HORA_VENTAS;
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Cada tema llama una vez al día; un mismo producto agotado, una vez por semana.
+export function alertas(s: Situacion, previas: Previa[], hoy: string): Alerta[] {
+  const hechas = new Set(previas.filter((p) => p.fecha === hoy).flatMap((p) => p.claves)), semana = new Set(previas.flatMap((p) => p.claves));
+  const plata = (x: number) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: s.moneda, maximumFractionDigits: 0 }).format(x).replace(/\u00a0/g, ' ');
+  const r: Alerta[] = [];
+  if (s.informe_fallo !== null && !hechas.has('informe')) r.push({ clave: 'informe', habla: 'el informe de hoy no ha salido', detalle: `📨 El informe de hoy no ha salido: ${esc(s.informe_fallo || 'sin detalle')}` });
+  if (s.envios && s.envios.novedades + s.envios.en_oficina >= s.umbral_envios && !hechas.has('envios')) {
+    r.push({ clave: 'envios', habla: 'hay varios envíos que necesitan atención', detalle: `🚚 Envíos por atender: ${s.envios.novedades} con novedad y ${s.envios.en_oficina} esperando en oficina` });
+  }
+  const nuevos = s.agotados.filter((a) => a.u30 >= SE_VENDE_MUCHO && !semana.has(`agotado:${a.nombre}`));
+  if (nuevos.length) {
+    const lista = nuevos.map((a) => `• ${esc(a.nombre)} (${a.u30} vendidos en 30 días)`).join('\n');
+    nuevos.forEach((a, i) => r.push({ clave: `agotado:${a.nombre}`, habla: i ? '' : 'se agotó algo que se vende mucho', detalle: i ? '' : `🛒 Se agotó y se vende mucho:\n${lista}` }));
+  }
+  if (s.ventas && s.ventas.antes > 0 && s.ventas.hoy < s.ventas.antes * VENTAS_BAJAS && !hechas.has('ventas')) {
+    r.push({ clave: 'ventas', habla: 'hoy las ventas van muy bajitas', detalle: `📉 Hoy van ${plata(s.ventas.hoy)}. El mismo día de la semana pasada cerró en ${plata(s.ventas.antes)}` });
+  }
+  return r;
+}
+
+export function frase(as: Alerta[]): string {
+  const t = as.map((a) => a.habla).filter(Boolean);
+  const lista = t.length > 1 ? `${t.slice(0, -1).join(', ')} y ${t[t.length - 1]}` : t[0] ?? '';
+  return `Hola, ¿qué más pues? Ponele mucho cuidado: ${lista}. Ya te mandé el detalle por Telegram.`;
+}
+export const detalle = (empresa: string, as: Alerta[]) => `📞 <b>Ojo con esto en ${esc(empresa)}</b>\n\n${as.map((a) => a.detalle).filter(Boolean).join('\n\n')}`;
+export const FRASE_PRUEBA = 'Hola, ¿qué más pues? Esta es una llamada de prueba. Si me escuchas bien, ya quedó listo.';
+
+// audio = dirección del MP3 con la voz propia; sin él, CallMeBot lee el texto con una voz de Google.
+export function direccion(usuario: string, texto: string, audio: string | null): string {
+  const u = new URL('https://api.callmebot.com/start.php');
+  u.searchParams.set('user', usuario);
+  if (audio) u.searchParams.set('file', audio);
+  else { u.searchParams.set('text', texto.slice(0, 256)); u.searchParams.set('lang', 'es-US-Standard-A'); }
+  return u.toString();
+}
+
+// CallMeBot responde una página para personas: se deja en texto corto y se busca si dice que falló.
+export function leerRespuesta(status: number, html: string): { ok: boolean; mensaje: string } {
+  const mensaje = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 250);
+  return { ok: status >= 200 && status < 300 && !/error|not (been )?(authori[sz]ed|allowed|found)|need to authori[sz]e|blocked|invalid|denied|failed/i.test(mensaje), mensaje: mensaje || `HTTP ${status}` };
+}
