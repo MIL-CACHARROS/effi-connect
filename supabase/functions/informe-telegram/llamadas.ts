@@ -74,8 +74,23 @@ export function direccion(usuario: string, texto: string, audio: string | null):
   return u.toString();
 }
 
-// CallMeBot responde una página para personas: se deja en texto corto y se busca si dice que falló.
-export function leerRespuesta(status: number, html: string): { ok: boolean; mensaje: string } {
-  const mensaje = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 250);
-  return { ok: status >= 200 && status < 300 && !/error|not (been )?(authori[sz]ed|allowed|found)|need to authori[sz]e|blocked|invalid|denied|failed/i.test(mensaje), mensaje: mensaje || `HTTP ${status}` };
+// CallMeBot responde siempre 200, también cuando falla: el motivo viene en el texto. Lo conocido se explica; el resto se guarda tal cual para poder verlo.
+export const MAX_INTENTOS = 4;
+const SATURADO = /flood|too many users making calls/i;
+const FALLAS: [RegExp, string][] = [
+  [SATURADO, 'CallMeBot está saturado y se saltó la llamada'],
+  [/spam/i, 'Telegram no deja que CallMeBot llame a esta cuenta. Agrega a @CallMeBot_API a los contactos, mándale un mensaje y prueba otra vez'],
+  [/not authori[sz]ed|authori[sz]ation for .{0,60}not (received|found)/i, 'Falta el permiso. Esa persona debe entrar en api2.callmebot.com/txt/login.php con su Telegram'],
+  [/within 65 seconds|two calls to the same user/i, 'Hubo dos llamadas muy seguidas. Espera dos minutos y prueba otra vez'],
+  [/too many requests|too often/i, 'Hubo muchos intentos seguidos. Espera unos minutos y prueba otra vez'],
+  [/privacy|calls? (is |are )?disabled/i, 'La privacidad de Telegram bloquea la llamada. Revisa Ajustes → Privacidad → Llamadas'],
+  [/rejected by user/i, 'Timbró, pero no se contestó o se rechazó'],
+];
+export function leerRespuesta(status: number, html: string): { ok: boolean; mensaje: string; saturado: boolean } {
+  const t = html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const falla = FALLAS.find(([r]) => r.test(t))?.[1];
+  // El resultado viene al final: si es largo, se conserva la cola.
+  const crudo = t.length > 700 ? `…${t.slice(-700)}` : t;
+  const ok = !falla && status >= 200 && status < 300 && !/error|not (been )?(allowed|found)|blocked|invalid|denied|failed|cannot|can't|could not/i.test(t);
+  return { ok, saturado: SATURADO.test(t), mensaje: falla ? `${falla}. (CallMeBot: ${crudo})` : crudo || `HTTP ${status}` };
 }

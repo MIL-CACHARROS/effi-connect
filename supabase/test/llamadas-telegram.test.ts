@@ -37,7 +37,13 @@ describe('llamadas de alerta', () => {
   it('arma la dirección con audio o con texto y entiende cuando CallMeBot dice que no', () => {
     expect(direccion('@ana', 'Hola ¿sí?', null)).toContain('user=%40ana&text=Hola+%C2%BFs%C3%AD%3F&lang=es-US');
     expect(direccion('@ana', 'Hola', 'https://x.co/a.mp3')).not.toContain('text=');
-    expect(leerRespuesta(200, '<p>User @ana is <b>not authorized</b></p>')).toEqual({ ok: false, mensaje: 'User @ana is not authorized' });
+    const no = (t: string) => { const r = leerRespuesta(200, t); expect(r.ok).toBe(false); return r.mensaje; };
+    expect(no('Authorization for user @ana is not received. <b>Warning! User not authorized.</b>')).toContain('Falta el permiso');
+    expect(no('Error: Someone reported CallMeBot as spammer')).toContain('@CallMeBot_API');
+    expect(no('Autorization OK Script ended before Timeout. Error: FLOOD - Too many users making calls at this time. This call was skipped.')).toContain('saturado');
+    expect([leerRespuesta(200, 'Error: FLOOD').saturado, leerRespuesta(200, 'User not authorized').saturado]).toEqual([true, false]);
+    expect(no('ERROR: Two calls to the same user within 65 seconds')).toContain('muy seguidas');
+    expect(no(`${'x '.repeat(600)} Call Rejected by user`)).toContain('Timbró');
     expect(leerRespuesta(200, '<p>Making a call to @ana</p>').ok).toBe(true);
     expect(leerRespuesta(500, '').ok).toBe(false);
   });
