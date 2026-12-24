@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { alertas, detalle, direccion, enHorario, frase, leerRespuesta, type Situacion } from '../functions/informe-telegram/llamadas.ts';
+
+const HOY = '2026-12-24';
+const calma = (): Situacion => ({ informe_fallo: null, envios: { novedades: 3, en_oficina: 4 }, umbral_envios: 15, agotados: [{ nombre: 'Vaso', u30: 5 }], ventas: { hoy: 90, antes: 100 }, moneda: 'COP' });
+const mal = (): Situacion => ({ informe_fallo: 'Effi no respondió', envios: { novedades: 9, en_oficina: 8 }, umbral_envios: 15, agotados: [{ nombre: 'Olla <X>', u30: 80 }, { nombre: 'Taza', u30: 40 }], ventas: { hoy: 10, antes: 100 }, moneda: 'COP' });
+
+describe('llamadas de alerta', () => {
+  it('no llama si todo va normal ni si faltan datos', () => {
+    expect(alertas(calma(), [], HOY)).toEqual([]);
+    expect(alertas({ ...calma(), envios: null, ventas: null, agotados: [] }, [], HOY)).toEqual([]);
+  });
+  it('junta todo en una sola frase, sin cifras ni nombres; el detalle sí los trae', () => {
+    const a = alertas(mal(), [], HOY), f = frase(a), d = detalle('Tienda & Co', a);
+    expect(a.map((x) => x.clave)).toEqual(['informe', 'envios', 'agotado:Olla <X>', 'agotado:Taza', 'ventas']);
+    expect(f).not.toMatch(/\d|Olla|Taza|Tienda/);
+    expect(f.length).toBeLessThanOrEqual(256);
+    expect(d).toContain('Olla &lt;X&gt;');
+    expect(d).toContain('9 con novedad y 8 esperando');
+  });
+  it('no repite el tema el mismo día ni el mismo producto en la semana', () => {
+    const claves = alertas(mal(), [], HOY).map((x) => x.clave);
+    expect(alertas(mal(), [{ fecha: HOY, claves }], HOY)).toEqual([]);
+    expect(alertas(mal(), [{ fecha: '2026-12-22', claves }], HOY).map((x) => x.clave)).toEqual(['informe', 'envios', 'ventas']);
+  });
+  it('solo de 8 a. m. a 8 p. m.', () => {
+    expect([7, 8, 19, 20].map(enHorario)).toEqual([false, true, true, false]);
+  });
+  it('arma la dirección con audio o con texto y entiende cuando CallMeBot dice que no', () => {
+    expect(direccion('@ana', 'Hola ¿sí?', null)).toContain('user=%40ana&text=Hola+%C2%BFs%C3%AD%3F&lang=es-US');
+    expect(direccion('@ana', 'Hola', 'https://x.co/a.mp3')).not.toContain('text=');
+    expect(leerRespuesta(200, '<p>User @ana is <b>not authorized</b></p>')).toEqual({ ok: false, mensaje: 'User @ana is not authorized' });
+    expect(leerRespuesta(200, '<p>Making a call to @ana</p>').ok).toBe(true);
+    expect(leerRespuesta(500, '').ok).toBe(false);
+  });
+});

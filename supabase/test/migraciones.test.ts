@@ -1394,6 +1394,29 @@ describe('migraciones de Supabase', () => {
     const r = await db.query<{ a: boolean }>(`select has_function_privilege('authenticated', 'public.tg_gemini()', 'execute') a`);
     expect(r.rows[0]!.a).toBe(false);
   });
+  it('llamadas de alerta: solo el dueño elige a quién, y no se encienden sin nadie', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001', otro = '00000000-0000-0000-0000-000000000002';
+    const persona = (q: string, c: string, u: string) => como(q, () => db.query(`select public.app_config_llamadas_persona($1, $2)`, [c, u]));
+    const guardar = (q: string, activo: boolean, n = 15) => como(q, () => db.query(`select public.app_config_llamadas_guardar($1, $2)`, [activo, n]));
+    const estado = async (q: string) => (await como(q, () => db.query<{ d: any }>(`select public.app_config_llamadas() d`))).rows[0]!.d;
+    await db.exec(`insert into public.tg_grupos (chat_id, titulo, tipo) values (88, 'Ana', 'persona'), (89, 'Beto', 'persona'), (-88, 'Grupo', 'grupo')`);
+    expect(await estado(otro)).toBeNull();
+    await expect(persona(otro, '88', '@ana_demo')).rejects.toThrow(/Solo el dueño/);
+    await expect(guardar(otro, false)).rejects.toThrow(/Solo el dueño/);
+    await expect(guardar(dueno, true)).rejects.toThrow(/al menos a una persona/);
+    await expect(persona(dueno, '88', 'Ana Pérez')).rejects.toThrow(/no es válido/);
+    await expect(persona(dueno, '-88', '@grupo_demo')).rejects.toThrow(/ya no está/);
+    await persona(dueno, '88', 'ana_demo');
+    await persona(dueno, '89', '@beto_demo');
+    await guardar(dueno, true, 20);
+    const e = await estado(dueno);
+    expect([e.activo, e.envios, e.personas.map((p: any) => p.usuario).filter(Boolean)]).toEqual([true, 20, ['@ana_demo', '@beto_demo']]);
+    await persona(dueno, '88', '');
+    expect((await estado(dueno)).activo).toBe(true);
+    await persona(dueno, '89', ''); // sin nadie, se apagan
+    expect((await estado(dueno)).activo).toBe(false);
+    await db.exec(`delete from public.tg_grupos where chat_id in (88, 89, -88)`);
+  });
   it('informe por Telegram: metas, cambios por categoría e inventario', async () => {
     await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('TGD_CO', 'Datos de prueba', 'tienda', 'CO', 'COP', 22) on conflict (slug) do nothing`);
     const datos = async () => (await db.query<{ d: any }>(`select public.tg_datos('TGD_CO', '2026-12-20') d`)).rows[0]!.d;

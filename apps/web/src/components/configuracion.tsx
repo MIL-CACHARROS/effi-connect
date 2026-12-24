@@ -6,6 +6,7 @@ import { Check, Copy, KeyRound, Pause, Pencil, Play, Plus, Radio, Trash2 } from 
 import { createClient } from "@/lib/supabase/client";
 import { Llave } from "@/components/llaves-compras";
 import { InformeTelegram } from "@/components/informe-telegram";
+import { LlamadasTelegram } from "@/components/llamadas-telegram";
 import { LucidBot } from "@/components/lucid-bot";
 import { MetaPauta } from "@/components/meta-pauta";
 import { entero, haceCuanto } from "@/lib/formato";
@@ -133,6 +134,7 @@ export function Configuracion({ datos, supabaseUrl, entradaLibre = false, fide =
       </section>
 
       <InformeTelegram />
+      <LlamadasTelegram />
 
       <MetaPauta />
 
