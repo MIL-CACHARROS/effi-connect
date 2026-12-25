@@ -94,6 +94,7 @@ Solo datos de Effi, consultados en vivo: remisiones y facturas de venta del peri
 Effi es la verdad. Todo va con IVA incluido (venta, compra y costo): no se resta el IVA por pagar; lo que se resta son las devoluciones.
 
 - **Queda** = lo que movió la wallet por la guía (recaudo menos flete, 4x1.000, reliquidaciones y demás cobros) − costo del producto entregado − pauta. El comprobante de ingreso es el soporte del pago y nunca se suma.
+- **Wallet sin pedido** (`wallet_sin_pedido`): reliquidaciones, retenciones y otros movimientos sin guía entran en el total por su fecha. Si traen una guía que el panel no copió, son de pedidos más viejos: se muestran y no cambian el total.
 - **Cómo se une:** contacto de Lucid Bot (anuncio, número en Lucid Sales) → número de guía → guía de Effi → factura o remisión → nota crédito o devolución, comprobante de ingreso → wallet por guía inicial.
 - **Terminado:** entregado con dinero en la wallet (o pagado por fuera) y devuelto con su cobro. Lo demás no entra en la cuenta todavía.
 - **Devuelto:** se resta lo que cobró la wallet; el producto se cuenta como recuperado. **Indemnizado:** entra la indemnización y se resta el producto.

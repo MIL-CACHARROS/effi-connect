@@ -19,6 +19,7 @@ type Fila = {
 type Resumen = {
   pedidos: number; entregados: number; devueltos: number; en_camino: number; no_cuadran: number; contados: number; entro: number; cobros: number; costo: number;
   costo_devueltos: number; pauta: number | null; queda: number; sin_costo: number; por_entrar: number;
+  sin_pedido?: number; sueltos?: { tipo: string; valor: number; n: number; cuenta_en_total: boolean }[]; // wallet que no es de un pedido de la lista (la web puede publicarse antes que el SQL)
 };
 export type Fuente = { fuente: "effi" | "documentos" | "lucid_bot" | "lucid_sales" | "pauta"; en: string | null };
 export type DatosPedidos = {
@@ -84,8 +85,8 @@ export function PedidosGanancia({ inicial, desde, hasta }: { inicial: DatosPedid
         <Kpi etiqueta="Te queda" valor={<span className={r.queda < 0 ? "text-red" : ""}>{plata(r.queda)}</span>} acento
           nota={`${entero(r.contados)} pedidos terminados${r.pauta == null ? ". Falta restar la pauta" : ", ya sin la pauta"}`} />
         <Kpi etiqueta="Entró" valor={plata(r.entro)} nota={r.por_entrar > 0 ? `Faltan por entrar ${plata(r.por_entrar)} de entregados` : "Dinero en Effi Wallet"} />
-        <Kpi etiqueta="Se fue" valor={plata(r.cobros + r.costo + (r.pauta ?? 0))}
-          nota={`${plata(r.cobros)} en fletes y cobros · ${plata(r.costo)} en producto · ${r.pauta == null ? "pauta sin datos" : `${plata(r.pauta)} en pauta`}`} />
+        <Kpi etiqueta="Se fue" valor={plata(r.cobros + r.costo + (r.pauta ?? 0) - (r.sin_pedido ?? 0))}
+          nota={`${plata(r.cobros)} en fletes y cobros · ${plata(r.costo)} en producto · ${r.pauta == null ? "pauta sin datos" : `${plata(r.pauta)} en pauta`}${r.sin_pedido ? ` · ${plata(Math.abs(r.sin_pedido))} ${r.sin_pedido < 0 ? "en otros cobros" : "a favor"} de la wallet` : ""}`} />
         <Kpi etiqueta="Devoluciones" valor={entero(r.devueltos)} nota={`Te costaron ${plata(r.costo_devueltos)}, ya restados`} />
       </div>
       <Panel titulo="Cada pedido, con todo junto" detalle="Effi, Lucid Bot, Lucid Sales y la pauta en un solo renglón. Todo con IVA incluido.">
@@ -105,6 +106,13 @@ export function PedidosGanancia({ inicial, desde, hasta }: { inicial: DatosPedid
         {negados.length > 0 && <p className="text-sm text-amber mb-3">Effi no me deja leer {negados.join(", ")}. Falta ese permiso en el usuario de la llave de Effi.</p>}
         {!leidos && !negados.length && <p className="text-sm text-amber mb-3">Todavía estoy copiando las facturas y notas crédito de estas fechas. Mientras tanto, lo que no cuadra puede salir incompleto.</p>}
         {r.sin_costo > 0 && <p className="text-sm text-amber mb-3">{entero(r.sin_costo)} pedidos entregados no están en la cuenta porque falta el costo de su producto. Ponlo en la pestaña Productos.</p>}
+        {!!r.sueltos?.length && (
+          <ul className="text-sm text-muted mb-3 space-y-0.5">
+            {r.sueltos.map((x) => (
+              <li key={`${x.tipo}${x.cuenta_en_total}`}>{x.tipo}: <span className="num">{plata(Math.abs(x.valor))}</span> {x.valor < 0 ? "cobrados" : "a tu favor"} en la wallet. {x.cuenta_en_total ? "No es de un pedido, pero ya está en «Te queda»." : "Es de guías que no están en el panel, por eso no cambia «Te queda»."}</li>
+            ))}
+          </ul>
+        )}
         <div className={ocupado ? "opacity-50" : ""}>
           {d.filas.length ? (
             <TablaScroll>
