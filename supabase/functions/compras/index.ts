@@ -27,6 +27,8 @@
 // Si el dueño le limitó las sucursales a la persona, solo ve y usa esas sucursales (y sus bodegas).
 // Las llaves (Gemini y Effi) nunca salen de aquí.
 
+import { ivaDe, tasa, tasasIva } from './iva.ts';
+
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const ANON_ENV = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -169,7 +171,7 @@ function fotoDe(r: Json): string {
   return '';
 }
 
-function articulo(r: Json) {
+function articulo(r: Json, tasas: Map<number, number>) {
   const bodegas = lista(r.lista_stock_bodegas ?? r.stock_bodegas).map((b) => ({
     sucursal: entero(b.sucursal), bodega: entero(b.bodega), nombre_bodega: txt(b.nombre_bodega), nombre_sucursal: txt(b.nombre_sucursal), stock: num(b.stock),
   }));
@@ -179,7 +181,8 @@ function articulo(r: Json) {
     categoria: entero(r.categoria), nombre_categoria: txt(r.nombre_categoria), marca: entero(r.marca), nombre_marca: txt(r.nombre_marca),
     compras: String(r.compras ?? '1') !== '0', ventas: String(r.ventas ?? '1') !== '0', gestion_stock: entero(r.gestion_stock),
     stock_empresa: numOnull(r.stock_empresa), stock_minimo: numOnull(r.stock_minimo), stock_en_compras: numOnull(r.stock_empresa_orden_c),
-    costo_promedio: numOnull(r.p_costo_promedio), costo_ultimo: numOnull(r.p_costo_ultimo),
+    costo_promedio: numOnull(r.p_costo_promedio), costo_ultimo: numOnull(r.p_costo_ultimo), costo_manual: numOnull(r.p_costo),
+    iva: ivaDe(r, tasas), t_articulo: entero(r.t_articulo),
     impuestos: idsDe(r.lista_impuesto ?? r.lista_impuestos ?? r.impuesto), codigos, stock_bodegas: bodegas, foto: fotoDe(r),
   };
 }
@@ -188,13 +191,15 @@ async function sincronizar(effi: Effi, cuenta: string, tramo = PAGINAS_POR_TRAMO
   const [estado] = await tabla(`inv_sync?cuenta=eq.${encodeURIComponent(cuenta)}&select=pagina,total_paginas`);
   let pagina = num(estado?.pagina) || 1;
   let total = num(estado?.total_paginas) || 1;
+  // Sin permiso para ver los impuestos queda la etiqueta que trae cada artículo (p. ej. «IVA 19%»).
+  const tasas = tasasIva((await effi.todo('impuesto')).filas);
   for (let i = 0; i < tramo; i++) {
     const { status, j } = await effi.get('articulo', { por_pagina: 100, pagina });
     if (status === 401 || status === 403) return { ok: false, mensaje: 'La API key de Effi no tiene permiso para consultar artículos.' };
     if (j?.ok !== true) return { ok: false, mensaje: `Effi no entregó los artículos: ${mensajeEffi({ status, j })}` };
     total = Math.max(num(j.paginacion?.total_paginas), 1);
     const fin = pagina >= total;
-    await rpc('inv_guardar_articulos', { p_cuenta: cuenta, p_filas: lista(j.data).map(articulo).filter((a) => a.id != null), p_pagina: pagina, p_total_paginas: total, p_fin: fin });
+    await rpc('inv_guardar_articulos', { p_cuenta: cuenta, p_filas: lista(j.data).map((r) => articulo(r, tasas)).filter((a) => a.id != null), p_pagina: pagina, p_total_paginas: total, p_fin: fin });
     if (fin) return { ok: true, listo: true, pagina: total, total_paginas: total };
     pagina++;
   }
@@ -247,15 +252,6 @@ async function cron() {
 }
 
 /* ---------- maestros de Effi ---------- */
-/** Tasa en % de un impuesto de Effi, o null si no es un porcentaje (p. ej. un valor fijo por unidad). */
-function tasa(i: Json): number | null {
-  const calculo = txt(i.nombre_t_calculo ?? i.nombre_tipo_calculo ?? i.tipo_calculo);
-  if (calculo && !/porc|%/i.test(calculo) && /valor|fij|unidad/i.test(calculo)) return null;
-  for (const k of ['porcentaje', 'valor', 'tarifa', 'tasa']) { const v = numOnull(i[k]); if (v != null && v >= 0 && v <= 100) return v; }
-  const m = `${txt(i.nombre)} ${txt(i.etiqueta)}`.match(/(\d+(?:[.,]\d+)?)\s*%/);
-  return m ? Number(m[1].replace(',', '.')) : null;
-}
-
 const masComun = <T,>(xs: T[]): T | null => {
   const n = new Map<string, { v: T; n: number }>();
   for (const x of xs) { if (x == null) continue; const k = JSON.stringify(x); const e = n.get(k) ?? { v: x, n: 0 }; e.n++; n.set(k, e); }
@@ -444,7 +440,7 @@ function candidatos(arts: Art[], r: Json) {
     // A igual parecido, primero lo que se vende y lo que tiene foto.
     .sort((x, y) => y.p - x.p || (y.a.u30 ?? 0) - (x.a.u30 ?? 0) || Number(!!y.a.foto) - Number(!!x.a.foto)).slice(0, 8);
   return puntuados.map(({ a, p }) => ({
-    id: a.id, referencia: a.referencia, descripcion: a.descripcion, impuestos: a.impuestos, costo: a.costo_ultimo ?? a.costo_promedio, puntaje: Math.round(p * 100),
+    id: a.id, referencia: a.referencia, descripcion: a.descripcion, impuestos: a.impuestos, costo: a.costo_ultimo || a.costo_promedio, puntaje: Math.round(p * 100),
     stock: a.stock_empresa, minimo: a.stock_minimo, en_compras: a.stock_en_compras, u30: a.u30 ?? 0, foto: a.foto,
   }));
 }

@@ -168,7 +168,7 @@ function BuscarArticulo({ cuenta, onElegir }: { cuenta: string; onElegir: (a: Ar
       const { data: v } = ids.length ? await sb.from("inv_ventas").select("articulo,unidades").eq("cuenta", cuenta).eq("dias", 30).in("articulo", ids) : { data: [] };
       const u30 = new Map((v ?? []).map((x) => [Number(x.articulo), Number(x.unidades)]));
       setRes((data ?? []).map((a) => ({
-        id: a.id as Id, referencia: a.referencia as string | null, descripcion: a.descripcion as string, impuestos: (a.impuestos as Id[]) ?? [], costo: (a.costo_ultimo ?? a.costo_promedio) as number | null,
+        id: a.id as Id, referencia: a.referencia as string | null, descripcion: a.descripcion as string, impuestos: (a.impuestos as Id[]) ?? [], costo: (a.costo_ultimo || a.costo_promedio) as number | null,
         stock: a.stock_empresa as number | null, minimo: a.stock_minimo as number | null, en_compras: a.stock_en_compras as number | null, u30: u30.get(Number(a.id)) ?? 0, foto: a.foto as string | null,
       })));
     }, 300);

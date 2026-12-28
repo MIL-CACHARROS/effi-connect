@@ -122,8 +122,8 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
       {t && (
         <>
           <section className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {([["Artículos", t.resumen.articulos], ["Agotados", t.resumen.agotados], ["Bajo el mínimo", t.resumen.bajo_minimo], ["Quietos 90 días", t.resumen.quietos], ["Valor del stock", t.resumen.valor_stock]] as const).map(([k, v]) => (
-              <div key={k} className="card p-3"><p className="text-xs text-muted">{k}</p><p className="num text-xl font-semibold">{k === "Valor del stock" ? `$${n(v)}` : n(v)}</p></div>
+            {([["Artículos", t.resumen.articulos], ["Agotados", t.resumen.agotados], ["Bajo el mínimo", t.resumen.bajo_minimo], ["Quietos 90 días", t.resumen.quietos], ["Valor del stock con IVA", t.resumen.valor_stock]] as const).map(([k, v]) => (
+              <div key={k} className="card p-3"><p className="text-xs text-muted">{k}</p><p className="num text-xl font-semibold">{k === "Valor del stock con IVA" ? `$${n(v)}` : n(v)}</p></div>
             ))}
           </section>
           <div className="mb-3 flex flex-wrap gap-2">
@@ -169,7 +169,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
                   </>
                 )}
               </div>
-              <Tabla cabeza={["Producto", "Categoría", "Stock", "Ya pedido", "Vendió 30 d", "Sugerido", "Costo aprox."]}>
+              <Tabla cabeza={["Producto", "Categoría", "Stock", "Ya pedido", "Vendió 30 d", "Sugerido", "Costo con IVA"]}>
                 {t.reposicion.filter(pasa).map((a) => (
                   <tr key={a.id} className="border-t border-line">
                     <td className="p-2">{a.descripcion}{a.referencia && <span className="text-xs text-muted"> · {a.referencia}</span>}</td>
@@ -217,7 +217,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
           )}
 
           {pestana === "quietos" && (
-            <Tabla cabeza={["Producto", "Categoría", "Stock", "Valor en stock"]}>
+            <Tabla cabeza={["Producto", "Categoría", "Stock", "Valor con IVA"]}>
               {t.quietos.filter(pasa).map((a) => (
                 <tr key={a.id} className="border-t border-line">
                   <td className="p-2">{a.descripcion}</td><td className="p-2 text-xs text-muted">{a.categoria ?? "—"}</td>

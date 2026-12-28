@@ -1259,6 +1259,24 @@ describe('migraciones de Supabase', () => {
     expect(t.quietos.map((a: { id: number }) => a.id)).toEqual([2]);
     expect(t.categorias[0].categoria).toBe('Cocina');
   });
+  it('todo costo de Effi lleva el IVA propio del artículo, en todas las cuentas; un costo en $0 no cuenta', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001';
+    const f = async (...x: (number | string | null)[]) => { const r = (await db.query<{ c: string | null }>(`select public.costo_con_iva($1, $2, $3, $4, $5) c`, x)).rows[0]!.c; return r == null ? null : Number(r); };
+    expect(await f(0, 0, 24285.71, 19, 'CO')).toBeCloseTo(28899.9949, 4);
+    expect([await f(100, 90, 80, 5, 'CO'), await f(0, 90, 80, 0, 'CO'), await f(100, null, null, null, 'CO'), await f(100, null, null, null, 'GT'), await f(0, null, 0, 19, 'CO')]).toEqual([105, 90, 119, 100, null]);
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com') on conflict (id) do nothing", [dueno]);
+    for (const cuenta of ['IVA_UNO_CO', 'IVA_DOS_CO']) {
+      await db.query(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ($1, 'IVA de prueba', 'tienda', 'CO', 'COP', $2)`, [cuenta, cuenta === 'IVA_UNO_CO' ? 41 : 42]);
+      await db.query(`select public.inv_guardar_articulos($1, $2::jsonb, 1, 1, true)`, [cuenta, JSON.stringify([
+        { id: 1, descripcion: 'Con cinco', gestion_stock: 1, stock_empresa: 10, stock_minimo: 12, costo_promedio: 100, costo_ultimo: 200, iva: 5 },
+        { id: 2, descripcion: 'Solo manual', gestion_stock: 1, stock_empresa: 10, costo_promedio: 0, costo_ultimo: 0, costo_manual: 100, iva: 19 },
+        { id: 3, descripcion: 'Sin costo', gestion_stock: 1, stock_empresa: 10, costo_promedio: 0, costo_ultimo: 0, costo_manual: 0, iva: 19 }])]);
+      const t = (await como(dueno, () => db.query<{ t: any }>(`select public.inv_tablero($1, 30) t`, [cuenta]))).rows[0]!.t;
+      expect(Number(t.resumen.valor_stock)).toBe(1050 + 1190);
+      expect(t.reposicion.map((x: any) => Number(x.costo))).toEqual([210]);
+      expect((await db.query<{ p: string; c: number }>(`select producto p, costo::int c from public.costos_internet($1) order by 1`, [cuenta])).rows).toEqual([{ p: 'CON CINCO', c: 210 }, { p: 'SOLO MANUAL', c: 119 }]);
+    }
+  });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const emp = '00000000-0000-0000-0000-0000000000e5';
@@ -1470,7 +1488,7 @@ describe('migraciones de Supabase', () => {
     expect(await top('2026-12-01')).toEqual([]);
     expect(d.agotados).toEqual({ n: 1, top: [{ nombre: 'Luces', u30: 30 }] }); // lo que ya viene en compras no cuenta
     expect(d.por_agotarse).toEqual({ n: 1, top: [{ nombre: 'Vaso', stock: 10, dias: 5 }] });
-    expect(d.quietos).toEqual({ n: 1, valor: 50 });
+    expect(d.quietos).toEqual({ n: 1, valor: 60 }); // 5 × $10 + 19 % de IVA
   });
   it('Lucid Sales: queda solo la última lectura de cada mes, y solo la ve el dueño', async () => {
     const guardar = (v: number, mes = '2026-12-01') => db.query(`select public.lucid_sales_guardar($2::date, $1::jsonb)`, [JSON.stringify({ ventas: v, pedidos: v, anuncios: [] }), mes]);
