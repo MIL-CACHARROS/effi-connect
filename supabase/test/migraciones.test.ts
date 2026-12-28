@@ -1227,6 +1227,30 @@ describe('migraciones de Supabase', () => {
     const app = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_pedidos_ganancia('2020-01-01', '2030-01-01') d`)).then((r) => r.rows[0]!.d);
     expect((await app(dueno))).toMatchObject({ cuenta: 'GAN_CO', total_filas: 6 });
     expect(await app(otro)).toBeNull();
+    // Informe de Telegram: las mismas cifras del panel, solo para la empresa que vende por internet y solo desde el servidor.
+    const tg = async (f: string) => (await db.query<{ d: any }>(`select public.${f} d`)).rows[0]!.d;
+    const hoy = (await db.query<{ h: string }>(`select (now() at time zone 'America/Bogota')::date::text h`)).rows[0]!.h;
+    const delMes = (await db.query<{ d: any }>(`select public.pedidos_ganancia('GAN_CO', date_trunc('month', $1::date)::date, $1::date) d`, [hoy])).rows[0]!.d;
+    const meta = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_internet_meta() d`)).then((r) => r.rows[0]!.d);
+    const ponerMeta = (u: string, a: number, b: number) => como(u, () => db.query(`select public.app_guardar_internet_meta($1, $2)`, [a, b]));
+    expect(await meta(dueno)).toMatchObject({ meta: null, entregados: 3 });
+    await expect(ponerMeta(otro, 5000000, 100000)).rejects.toThrow(/Solo el dueño/);
+    await expect(ponerMeta(dueno, 0, 100000)).rejects.toThrow(/en pesos/);
+    await ponerMeta(dueno, 4000000, 100000); await ponerMeta(dueno, 5000000, 100000);
+    // 580.000 entregados − fletes de ida y de devolución − 4x1000. El costo del producto no se resta aquí.
+    expect(await meta(dueno)).toMatchObject({ meta: 5000000, meta_pauta: 100000, neto: 580000 - 28000 - 1160 - 18000 - 20000 - 18000, entregados: 3, en_camino: 1 });
+    expect(await meta(otro)).toBeNull();
+    const mesTg = await tg(`tg_ganancia_mes('GAN_CO', '${hoy}')`);
+    expect(mesTg).toMatchObject({ ...delMes.resumen, mes: hoy.slice(0, 7), meta: { meta: 5000000 }, estados: { ENTREGADO: 3, DEVOLUCION: 2 } });
+    expect(mesTg.avisos).toMatchObject({ sin_nota: 1, sin_dinero: 1 });
+    expect(await tg(`tg_internet_dia('GAN_CO', '${hoy}')`)).toMatchObject({ despachados: 6, valor: 1015000, wallet: { movimientos: 0 } });
+    expect(await tg(`tg_internet_dia('GAN_CO', '2026-08-20')`)).toMatchObject({ despachados: 0, wallet: { movimientos: 3, entro: 0, cobros: 14000, traslados: -50000 } });
+    expect((await tg(`tg_ventas_internet('GAN_CO', '${hoy}')`)).productos).toHaveLength(1);
+    expect(await tg(`tg_anuncios('GAN_CO')`)).toHaveProperty('anuncios');
+    for (const f of [`tg_internet_dia('WEB_CO', '${hoy}')`, `tg_ganancia_mes('WEB_CO', '${hoy}')`, `tg_ventas_internet('WEB_CO', '${hoy}')`, `tg_anuncios('WEB_CO')`]) expect(await tg(f)).toBeNull();
+    for (const f of [`tg_internet_dia('GAN_CO', '${hoy}')`, `tg_ganancia_mes('GAN_CO', '${hoy}')`, `tg_ventas_internet('GAN_CO', '${hoy}')`, `tg_anuncios('GAN_CO')`]) {
+      await expect(como(dueno, () => db.query(`select public.${f}`))).rejects.toThrow(/permission denied/);
+    }
     expect((await db.query<{ d: any }>(`select public.documentos_por_leer() d`)).rows[0]!.d).toMatchObject({ cuenta: 'GAN_CO', sucursales: [5], listos: { factura_v: '2026-08-01' } });
     for (const f of [`pedidos_ganancia('GAN_CO', '2026-08-01', '2026-08-31')`, `documentos_por_leer()`, `ganancia_precalcular()`]) {
       await expect(como(dueno, () => db.query(`select public.${f}`))).rejects.toThrow(/permission denied/);

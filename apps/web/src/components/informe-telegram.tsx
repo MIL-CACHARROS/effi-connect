@@ -18,9 +18,10 @@ const SECCIONES = [
   { id: "agotados", nombre: "Agotados" }, { id: "quietos", nombre: "Productos quietos" }, { id: "enlinea", nombre: "Tienda en línea" },
   { id: "logistica", nombre: "Logística" }, { id: "contabilidad", nombre: "Contabilidad" }, { id: "proveedores", nombre: "Proveedores" },
   { id: "cartera", nombre: "Cartera y avisos" },
-  { id: "pauta", nombre: "Pauta y venta neta" },
+  { id: "pauta", nombre: "Pauta, ventas y envíos" }, { id: "anuncios", nombre: "Anuncios" },
+  { id: "ganancia", nombre: "Ganancia por producto" }, { id: "devoluciones", nombre: "Devoluciones" }, { id: "wallet", nombre: "Wallet y lo que no cuadra" },
 ];
-// Lo que se marca al activar una empresa en un grupo: cartera, proveedores, contabilidad y pauta quedan por fuera hasta que el dueño las marque.
+// Lo que se marca al activar una empresa en un grupo: cartera, proveedores, contabilidad, pauta y ventas por internet quedan por fuera hasta que el dueño las marque.
 const INICIALES = ["ventas", "metas", "cambios", "agotados", "quietos", "logistica"];
 const CAMPO = "min-w-0 rounded-xl bg-panel-2 border border-line px-3 py-2 text-sm outline-none focus:border-blue/60 disabled:opacity-50";
 const BOTON = "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-text disabled:opacity-50";
