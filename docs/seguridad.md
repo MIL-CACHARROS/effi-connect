@@ -7,3 +7,5 @@
 5. **Un aviso no es un dato.** Aunque la firma sea válida, Effi Connect vuelve a consultar el registro en la API de Effi.
 6. **Si pegaste un secreto por error** en un chat o commit, rótalo (Effi, Supabase, Shopify) en vez de intentar borrarlo.
 7. **Antes de publicar un fork** revisa que no queden datos reales: `git log -p | grep -iE "api[_-]?key|secret|service_role"`.
+8. **Doble factor.** Quien lo activa en Configuración debe poner el código tanto en la página como en la API de datos (`app_exigir_codigo`). Actívalo en todas las cuentas de dueño.
+9. **Los cambios del proyecto original no entran solos.** Se traen a mano ("Sync fork"), después de leer qué cambió.

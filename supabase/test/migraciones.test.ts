@@ -12,6 +12,7 @@ const STUBS = `
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
+create role authenticator nologin;
 
 -- Sin permisos por defecto para la API, como un proyecto creado con "Grant API access to new tables automatically"
 -- apagado: la primera migración (permisos_api_por_defecto) es la que debe darlos.
@@ -24,6 +25,7 @@ create table auth.users (
   raw_user_meta_data jsonb,
   last_sign_in_at timestamptz
 );
+create table auth.mfa_factors (id uuid primary key default gen_random_uuid(), user_id uuid not null, status text not null);
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
@@ -1465,5 +1467,26 @@ describe('migraciones de Supabase', () => {
       const r = await db.query<{ a: boolean }>(`select has_function_privilege('authenticated', 'public.${f}', 'execute') a`);
       expect(r.rows[0]!.a).toBe(false);
     }
+  });
+  it('doble factor: la API exige el código a quien lo tiene activado, y a nadie más', async () => {
+    const [con, sin] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000a2'];
+    await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified'), ($2, 'unverified')", [con, sin]);
+    const consultar = async (rol: string, sub: string, aal: string | null) => {
+      await db.query("select set_config('request.jwt.claim.sub', $1, false), set_config('request.jwt.claims', $2, false)", [sub, JSON.stringify(aal ? { sub, aal } : {})]);
+      await db.exec(`set role ${rol}`);
+      try {
+        await db.query('select public.app_exigir_codigo()');
+      } finally {
+        await db.exec("reset role; select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false)");
+      }
+    };
+    await expect(consultar('authenticated', con, 'aal1')).rejects.toThrow('Falta el código de seguridad');
+    await expect(consultar('authenticated', con, null)).rejects.toThrow('Falta el código de seguridad');
+    await consultar('authenticated', con, 'aal2');
+    await consultar('authenticated', sin, 'aal1'); // alta a medias: no cuenta como activado
+    await consultar('anon', '', null);
+    await consultar('service_role', '', null);
+    const r = await db.query<{ c: string[] }>("select setconfig c from pg_db_role_setting where setrole = 'authenticator'::regrole");
+    expect(r.rows[0]!.c).toContain('pgrst.db_pre_request=public.app_exigir_codigo');
   });
 });
