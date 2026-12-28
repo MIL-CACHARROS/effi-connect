@@ -61,7 +61,7 @@ export function meta(m: Meta | undefined, mes: string, { plata, num }: Formato):
   const titulo = `🎯 <b>Tu meta de ${mes.toLowerCase()} por internet</b>`;
   if (!m.meta || !m.meta_pauta) return [`${titulo}\nTodavía no la has escrito. Se pone en el panel, en Ventas por internet.`];
   const falta = m.meta - m.neto, quedan = m.dias - m.dia, x = [titulo, `${plata(m.meta)}, ya sin devoluciones ni fletes`,
-    `Llevas ${plata(m.neto)}, el ${num(Math.floor((m.neto / m.meta) * 100))}%`];
+    `Llevas ${plata(m.neto)}, el ${num(m.neto < m.meta ? Math.min(99, (m.neto / m.meta) * 100) : (m.neto / m.meta) * 100)}%`];
   if (falta <= 0) x.push('✅ ¡Cumplida!');
   else {
     x.push(quedan ? `Faltan ${plata(falta)}: ${plata(falta / quedan)} por día` : `Faltaron ${plata(falta)}`);
@@ -73,7 +73,7 @@ export function meta(m: Meta | undefined, mes: string, { plata, num }: Formato):
     x.push(`Pauta: ${plata(m.pauta)} de ${plata(m.meta_pauta)}${m.pauta > m.meta_pauta ? `. ⚠️ Vas ${plata(m.pauta - m.meta_pauta)} por encima` : ''}`);
     if (m.pauta > 0) x.push(`Por cada $ 1.000 de pauta te entran ${plata((m.neto / m.pauta) * 1000)}. La meta pide ${plata((m.meta / m.meta_pauta) * 1000)}`);
   }
-  x.push('<i>Falta restar el costo del producto: eso está en la cuenta del mes.</i>');
+  x.push('<i>Cuenta todos los entregados y ya resta los fletes cobrados, también los de pedidos sin terminar. La cuenta de abajo resta además el producto y la pauta, y deja por fuera los pedidos sin terminar y los entregados sin costo. Por eso no dan igual.</i>');
   return [x.join('\n')];
 }
 

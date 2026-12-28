@@ -104,6 +104,9 @@ describe('informe de Telegram', () => {
     expect(t).toContain('Pauta: $150 de $100. ⚠️ Vas $50 por encima\nPor cada $ 1.000 de pauta te entran $1333. La meta pide $10000');
     expect(meta({ ...m, neto: 1000, pauta: 90 }, 'Diciembre', f)[0]).toMatch(/Cumplida[^]*\$90 de \$100\n/);
     expect(meta({ ...m, neto: 0, dia: 30, pauta: null, entregados: 0 }, 'Diciembre', f)[0]).toMatch(/Faltaron \$1000\nPauta: sin datos/);
+    expect(meta({ ...m, neto: 198 }, 'Diciembre', f)[0]).toContain('el 20%'); // redondea
+    expect(meta({ ...m, neto: 999 }, 'Diciembre', f)[0]).toContain('el 99%'); // nunca 100 % si falta algo
+    expect(t).toContain('Por eso no dan igual');
     expect(meta({ ...m, meta: null, meta_pauta: null }, 'Diciembre', f)[0]).toContain('Todavía no la has escrito');
   });
   it('anuncios, ganancia por producto y devoluciones', () => {
