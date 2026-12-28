@@ -1021,6 +1021,23 @@ describe('migraciones de Supabase', () => {
     await db.query(`select public.meta_guardar_anuncios($1::jsonb, '77', '2026-10-01', '2026-10-31')`,
       [JSON.stringify([{ fecha: '2026-10-05', anuncio_id: '9', anuncio: 'Uno', gasto_cop: 30000, chats: 10 }])]);
     const neta = (u: string) => como(u, () => db.query<{ d: any }>(`select public.publicidad_neta('{NETA_CO}', '2026-10-01', '2026-10-31') d`)).then((r) => r.rows[0]!.d);
+    // Una campaña de la tienda física sale aparte y se puede devolver a internet.
+    await db.query(`select public.meta_guardar_anuncios($1::jsonb, '77', '2026-10-06', '2026-10-06')`, [JSON.stringify([{ fecha: '2026-10-06', anuncio_id: '10', anuncio: 'Dos', campana: 'Local', gasto_cop: 8000, chats: 0 }])]);
+    await db.exec(`insert into public.app_publicidad_diaria (cuenta, fecha, cuenta_ads, monto_cop) values ('NETA_CO', '2026-10-06', 'AdsCO', 8000);
+      insert into public.app_publicidad_campanas (cuenta, fecha, cuenta_ads, campana, monto_cop) values ('NETA_CO', '2026-10-06', 'AdsCO', 'Local', 8000)`);
+    const octubre = async () => (await db.query<{ d: any[] }>(`select public.pauta_neta('{NETA_CO}', '2026-10-01', '2026-10-31') d`)).rows[0]!.d[0];
+    const marcar = (u: string, c: string, si: boolean) => como(u, () => db.query(`select public.app_marcar_pauta_tienda($1, $2)`, [c, si]));
+    await expect(marcar(otro, 'Local', true)).rejects.toThrow(/Solo el dueño/);
+    await expect(marcar(dueno, 'Nada', true)).rejects.toThrow(/no existe/);
+    expect(await octubre()).toMatchObject({ pauta: 38000, pauta_tienda: 0 });
+    await marcar(dueno, 'Local', true);
+    expect(await octubre()).toMatchObject({ pauta: 30000, pauta_tienda: 8000, queda: 120000 });
+    for (const f of [`ventas_internet('NETA_CO', '2026-10-01', '2026-10-31')`, `pedidos_ganancia('NETA_CO', '2026-10-01', '2026-10-31')`]) {
+      expect((await db.query<{ d: any }>(`select public.${f} d`)).rows[0]!.d.resumen).toMatchObject({ pauta: 30000, pauta_tienda: [{ campana: 'Local', gasto: 8000 }] });
+    }
+    expect((await db.query<{ d: any }>(`select public.ventas_internet('NETA_CO', '2026-10-06', '2026-10-06') d`)).rows[0]!.d.resumen.pauta).toBe(0);
+    await marcar(dueno, 'Local', false);
+    expect(await octubre()).toMatchObject({ pauta: 38000, pauta_tienda: 0 });
     expect((await neta(dueno)).anuncios[0]).toMatchObject({ anuncio: 'Uno', gasto: 30000, chats: 10, por_chat: 3000 });
     expect(await neta(otro)).toBeNull();
     const tg = async (c: string) => (await db.query<{ d: any }>(`select public.tg_pauta($1, '2026-10-05') d`, [c])).rows[0]!.d;

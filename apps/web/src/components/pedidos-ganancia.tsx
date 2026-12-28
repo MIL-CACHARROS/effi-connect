@@ -19,6 +19,7 @@ type Fila = {
 type Resumen = {
   pedidos: number; entregados: number; devueltos: number; en_camino: number; no_cuadran: number; contados: number; entro: number; cobros: number; costo: number;
   costo_devueltos: number; pauta: number | null; queda: number; sin_costo: number; por_entrar: number;
+  pauta_tienda?: { campana: string; gasto: number }[];
   sin_pedido?: number; sueltos?: { tipo: string; valor: number; n: number; cuenta_en_total: boolean }[]; // wallet que no es de un pedido de la lista (la web puede publicarse antes que el SQL)
 };
 export type Fuente = { fuente: "effi" | "documentos" | "lucid_bot" | "lucid_sales" | "pauta"; en: string | null };
@@ -106,6 +107,7 @@ export function PedidosGanancia({ inicial, desde, hasta }: { inicial: DatosPedid
         {negados.length > 0 && <p className="text-sm text-amber mb-3">Effi no me deja leer {negados.join(", ")}. Falta ese permiso en el usuario de la llave de Effi.</p>}
         {!leidos && !negados.length && <p className="text-sm text-amber mb-3">Todavía estoy copiando las facturas y notas crédito de estas fechas. Mientras tanto, lo que no cuadra puede salir incompleto.</p>}
         {r.sin_costo > 0 && <p className="text-sm text-amber mb-3">{entero(r.sin_costo)} pedidos entregados no están en la cuenta porque falta el costo de su producto. Ponlo en la pestaña Productos.</p>}
+        {!!r.pauta_tienda?.length && <p className="text-sm text-muted mb-3">Aparte se gastaron <span className="num">{plata(r.pauta_tienda.reduce((n, x) => n + x.gasto, 0))}</span> en pauta de la tienda física. No se restan aquí.</p>}
         {!!r.sueltos?.length && (
           <ul className="text-sm text-muted mb-3 space-y-0.5">
             {r.sueltos.map((x) => (

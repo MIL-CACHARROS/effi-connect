@@ -10,7 +10,7 @@ export type Datos = {
   quietos: { n: number; valor: number } | null;
 };
 export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera' | 'pauta';
-export type MesPauta = { mes: string; entregadas: number; devueltas: number; abiertas: number; venta_neta: number; pauta: number | null; pauta_por_entregado: number | null; queda: number | null };
+export type MesPauta = { mes: string; entregadas: number; devueltas: number; abiertas: number; venta_neta: number; pauta: number | null; pauta_tienda?: number; pauta_por_entregado: number | null; queda: number | null };
 export type Fila = { nombre: string; valor: number };
 export type Deuda = { total: number; vencido: number; mas_90: number; quienes: Fila[] };
 export type Entrada = {
@@ -155,6 +155,7 @@ export function armarMensaje(e: Entrada): string {
         `• Entregados: ${num(m.entregadas)} · devueltos: ${num(m.devueltas)} · en camino: ${num(m.abiertas)}`,
         `• Venta neta, sin devoluciones: ${plata(m.venta_neta)}`,
         m.pauta == null ? '• Pauta: sin datos' : `• Pauta: ${plata(m.pauta)}${m.pauta_por_entregado ? `, o sea ${plata(m.pauta_por_entregado)} por pedido entregado` : ''}`,
+        ...(m.pauta_tienda ? [`• Aparte, pauta de la tienda física: ${plata(m.pauta_tienda)}`] : []),
         ...(m.queda == null ? [] : [`• Queda ${plata(m.queda)} después de transportadora y pauta. Falta restar el costo del producto`]));
     }
     partes.push(x.join('\n'));

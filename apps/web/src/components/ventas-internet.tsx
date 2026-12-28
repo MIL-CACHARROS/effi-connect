@@ -14,7 +14,7 @@ type ProductoV = { producto: string; costo_unidad: number | null; pedidos: numbe
 type Dev = { corte: "mes" | "producto" | "ciudad" | "transportadora"; nombre: string; pedidos: number; entregados: number; devueltos: number; pct: number | null; costo: number };
 export type DatosInternet = {
   cuenta: string;
-  resumen: { pedidos: number; entregados: number; devueltos: number; venta: number; costo_devoluciones: number; con_anuncio: number; sin_anuncio: number; fuera_de_lucid: number; pauta: number | null; pauta_sin_pedidos: number };
+  resumen: { pedidos: number; entregados: number; devueltos: number; venta: number; costo_devoluciones: number; con_anuncio: number; sin_anuncio: number; fuera_de_lucid: number; pauta: number | null; pauta_sin_pedidos: number; pauta_tienda?: { campana: string; gasto: number }[] };
   anuncios: AnuncioV[]; productos: ProductoV[]; devoluciones: Dev[];
   copia: { llave: boolean; pendientes: number; revisado_en: string | null };
 };
@@ -46,7 +46,7 @@ export function VentasInternet({ datos, pedidos, desde, hasta }: { datos: DatosI
           nota={`${entero(r.devueltos)} devueltos · te costaron ${plata(r.costo_devoluciones)} en transportadora`} />
       </div>}
       {vista === "pedidos" && (pedidos ? <PedidosGanancia key={`${desde}${hasta}`} inicial={pedidos} desde={desde} hasta={hasta} /> : <Vacio>No pude cargar los pedidos. Recarga la página.</Vacio>)}
-      {vista === "anuncios" && <><CalificarAnuncios cuenta={datos.cuenta} /><Anuncios datos={datos} plata={plata} /></>}
+      {vista === "anuncios" && <><CalificarAnuncios cuenta={datos.cuenta} />{!!r.pauta_tienda?.length && <PautaTienda filas={r.pauta_tienda} plata={plata} />}<Anuncios datos={datos} plata={plata} /></>}
       {vista === "productos" && <Productos filas={datos.productos} plata={plata} />}
       {vista === "devoluciones" && <Devoluciones filas={datos.devoluciones} plata={plata} />}
       {vista === "clientes" && <ClientesInternet plata={plata} />}
@@ -56,6 +56,33 @@ export function VentasInternet({ datos, pedidos, desde, hasta }: { datos: DatosI
 }
 
 type Plata = (v: unknown) => string;
+
+/** Marca o desmarca una campaña como pauta de la tienda física. No borra nada: solo cambia dónde se cuenta. */
+function MarcarTienda({ campana, tienda }: { campana: string; tienda: boolean }) {
+  const router = useRouter();
+  const [estado, setEstado] = useState<string | null>(null);
+  async function marcar() {
+    setEstado("Guardando…");
+    const { error } = await createClient().rpc("app_marcar_pauta_tienda", { p_campana: campana, p_es_tienda: tienda });
+    setEstado(error ? error.message : null);
+    if (!error) router.refresh();
+  }
+  return estado ? <span className="block text-xs text-muted">{estado}</span>
+    : <button type="button" onClick={marcar} className="block text-xs underline">{tienda ? "Es de la tienda física" : "Volver a internet"}</button>;
+}
+
+function PautaTienda({ filas, plata }: { filas: { campana: string; gasto: number }[]; plata: Plata }) {
+  return (
+    <Panel titulo="Pauta de la tienda física" detalle="Esta pauta no se le resta a las ventas por internet." className="mb-3">
+      <TablaScroll>
+        <thead><tr><th>Campaña</th><T>Gasto</T></tr></thead>
+        <tbody>
+          {filas.map((f) => <tr key={f.campana}><td><span className="font-medium">{f.campana}</span><MarcarTienda campana={f.campana} tienda={false} /></td><D fuerte>{plata(f.gasto)}</D></tr>)}
+        </tbody>
+      </TablaScroll>
+    </Panel>
+  );
+}
 
 function Anuncios({ datos, plata }: { datos: DatosInternet; plata: Plata }) {
   const { resumen: r, copia } = datos;
@@ -68,7 +95,8 @@ function Anuncios({ datos, plata }: { datos: DatosInternet; plata: Plata }) {
             {datos.anuncios.map((a) => (
               <tr key={a.anuncio_id}>
                 <td className="max-w-[20rem]"><span className="block truncate font-medium" title={a.anuncio ?? a.anuncio_id}>{a.anuncio ?? `Anuncio ${a.anuncio_id}`}</span>
-                  {a.campana && <span className="block truncate text-xs text-muted">{a.campana}</span>}</td>
+                  {a.campana && <span className="block truncate text-xs text-muted">{a.campana}</span>}
+                  {a.campana && a.pedidos === 0 && r.pauta_tienda && <MarcarTienda campana={a.campana} tienda />}</td>
                 <D>{plata(a.gasto)}</D><D>{entero(a.chats)}</D><D>{entero(a.pedidos)}</D><D fuerte>{entero(a.entregados)}</D><D>{entero(a.devueltos)}</D><D>{plata(a.venta)}</D>
                 <D fuerte rojo={Number(a.queda) < 0}>{a.queda == null ? <span className="text-xs text-amber font-normal">{a.falta_costo ? "falta el costo" : "falta la pauta"}</span> : plata(a.queda)}</D>
               </tr>
