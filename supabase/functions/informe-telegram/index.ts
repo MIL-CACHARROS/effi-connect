@@ -1,4 +1,4 @@
-// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario, logística, contabilidad, proveedores y cartera) a grupos y personas por Telegram,
+// informe-telegram: informe diario del negocio (ventas, metas, cambios, inventario, logística, contabilidad, proveedores, cartera, pauta y ventas por internet) a grupos y personas por Telegram,
 // con una nota de voz que saluda antes del informe (ver voz.ts).
 //
 // POST /functions/v1/informe-telegram
@@ -22,6 +22,7 @@
 
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
+import type { Internet, Parte } from './internet.ts';
 import { crearVoz, hablar } from './voz.ts';
 import { detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
@@ -141,6 +142,25 @@ async function contabilidad(mcp: Mcp, dia: string, pasado: { desde: string; hast
 const horaLocal = (c: Cuenta) => new Date(Date.now() + c.tz_offset_min * 60_000).toISOString();
 
 // Las cifras de una empresa se piden una sola vez, aunque vayan a varios grupos.
+// Ventas por internet: las mismas cifras del panel. La base responde null si la empresa no es la que vende por internet.
+// Cada parte va en su propia consulta: si una se demora, las demás salen.
+async function internet(c: Cuenta, dia: string, secciones: Seccion[]): Promise<Internet> {
+  const pide = (...s: Seccion[]) => s.some((x) => secciones.includes(x));
+  const leer = async <T>(si: boolean, fn: string, cuerpo: D): Promise<Parte<T>> => {
+    if (!si) return undefined;
+    try { return ((await rpc(fn, { p_cuenta: c.slug, ...cuerpo })) as T | null) ?? false; } catch (e) { console.error(fn, c.slug, texto(e)); return null; }
+  };
+  const d = await leer<Internet['dia'] & object>(pide('pauta', 'wallet'), 'tg_internet_dia', { p_dia: dia });
+  if (d === false) return {};
+  const mes = (hasta: string) => leer<NonNullable<Exclude<Internet['meses'], false>>[number]>(pide('pauta', 'wallet'), 'tg_ganancia_mes', { p_hasta: hasta });
+  const este = await mes(dia), pasado = await mes(sumarDias(inicioMes(dia), -1));
+  return {
+    dia: d, meses: este ? [este, ...(pasado ? [pasado] : [])] : este,
+    ventas: await leer(pide('ganancia', 'devoluciones'), 'tg_ventas_internet', { p_hasta: dia }),
+    anuncios: await leer(pide('anuncios'), 'tg_anuncios', {}),
+  };
+}
+
 async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]): Promise<Entrada> {
   const hoy = horaLocal(c).slice(0, 10), dia = diaDelInforme(hoy, hora), pasado = mismosDiasMesPasado(dia);
   const mcp = new Mcp(key);
@@ -158,12 +178,13 @@ async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]
   const deudas = await extra('cartera', () => cartera(mcp, hoy), 'proveedores');
   const top = await extra('ventas', () => rpc('tg_mas_vendidos', { p_cuenta: c.slug, p_dia: dia }) as Promise<NonNullable<Entrada['mas_vendidos']>>);
   const pauta = await extra('pauta', () => rpc('tg_pauta', { p_cuenta: c.slug, p_dia: dia }) as Promise<Entrada['pauta']>);
+  const web = await internet(c, dia, secciones);
   const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
   const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`);
   return {
     empresa: c.nombre, dia, moneda: c.divisa || 'COP', parcial: dia === hoy, ventasDia, semanaPasada, mes, mesPasado, datos,
     alertas: bloques[0]?.datos?.alertas ?? [], mas_vendidos: top ?? undefined,
-    logistica: envios, contabilidad: cuentas, proveedores: compras, cartera: deudas, pauta,
+    logistica: envios, contabilidad: cuentas, proveedores: compras, cartera: deudas, pauta, internet: web,
   };
 }
 
@@ -454,7 +475,7 @@ Deno.serve(async (req) => {
       const key = (await llaves()).find((k) => k.slug === b.cuenta)?.api_key;
       if (!c || !key) return json(400, { ok: false, mensaje: 'Esa empresa no está conectada o está pausada.' });
       const [ajustes] = await sb('tg_ajustes?select=hora');
-      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['ventas', 'logistica', 'contabilidad', 'proveedores', 'cartera', 'pauta'])) });
+      if (b.accion === 'vista') return json(200, { ok: true, texto: armarMensaje(await cifras(c, key, ajustes.hora, ['ventas', 'logistica', 'contabilidad', 'proveedores', 'cartera', 'pauta', 'anuncios', 'ganancia', 'devoluciones', 'wallet'])) });
       const clave = await rpc('tg_clave', {});
       const grupo = /^-?\d+$/.test(String(b.grupo)) ? String(b.grupo) : '0';
       const [destino] = await sb(`tg_destinos?cuenta=eq.${c.slug}&chat_id=eq.${grupo}&select=chat_id,secciones`);
