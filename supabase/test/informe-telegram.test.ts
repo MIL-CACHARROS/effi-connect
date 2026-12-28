@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { meta } from '../functions/informe-telegram/internet.ts';
 import { armarMensaje, diaDelInforme, mismosDiasMesPasado, trocear, type Entrada } from '../functions/informe-telegram/mensaje.ts';
 
 const base = (): Entrada => ({
@@ -72,6 +73,54 @@ describe('informe de Telegram', () => {
     expect(t).toContain('💳 <b>Cartera</b>\nTe deben');
     expect(t.split('Proveedor Uno').length).toBe(2);
     expect(armarMensaje({ ...base(), secciones: ['proveedores'], proveedores: null, cartera: null })).toContain('Effi no entregó las compras');
+  });
+  it('pauta contra ventas contra envíos: la cuenta cierra y dice lo que falta', () => {
+    const m = { mes: '2026-12', pedidos: 100, entregados: 40, devueltos: 10, en_camino: 50, contados: 45, entro: 5_000_000, cobros: 900_000, costo: 2_600_000, pauta: 1_700_000, queda: -200_000, sin_costo: 3, por_entrar: 80_000, no_cuadran: 2,
+      estados: { ENTREGADO: 40, DEVOLUCION: 10, EN_TRANSITO: 45, EN_OFICINA: 5 }, avisos: { sin_nota: 2 } };
+    const dia = { despachados: 7, valor: 700_000, entregados: 4, devueltos: 1, wallet: { movimientos: 3, entro: 500_000, cobros: 60_000, traslados: -100_000 }, fuentes: [{ fuente: 'effi', en: new Date().toISOString() }, { fuente: 'lucid_bot', en: null }] };
+    const pauta = { falla: false, gasto_dia: 50_000, meses: [] }, pasado = { ...m, mes: '2026-11', en_camino: 0, sin_costo: 0, queda: 300_000, sin_pedido: -9_000, avisos: {}, no_cuadran: 0, por_entrar: 0, pauta_tienda: [{ gasto: 8_000 }] };
+    const con = (secciones: any, internet: any) => armarMensaje({ ...base(), secciones, pauta, internet });
+    const t = con(['pauta'], { dia, meses: [m, pasado] });
+    expect(m.entro - m.cobros - m.costo - m.pauta).toBe(m.queda);
+    expect(t).toContain('Pauta del día: $ 50.000\nPedidos del día: 7 por $ 700.000\nEse día se entregaron 4 y se devolvieron 1');
+    expect(t).toContain('<b>Diciembre, del 1 al 20</b>\n📦 Pedidos: 100\n✅ Entregados: 40\n↩️ Devueltos: 10 (20% de los terminados)\n🚚 Sin terminar: 50 (45 viajando, 5 en oficina)');
+    expect(t).toContain('− Pauta: $ 1.700.000, o sea $ 42.500 por entregado\n🔻 <b>Hasta ahora se pierden $ 200.000</b>');
+    expect(t).toContain('no suma la plata de 50 sin terminar ni de 3 entregados sin costo en el panel, y ya tiene restada toda la pauta');
+    expect(t).toContain('<b>Noviembre completo</b>');
+    expect(t).toContain('− Otros movimientos de la wallet: $ 9.000\n💵 <b>Hasta ahora quedan $ 300.000</b>\nAparte, pauta de la tienda física: $ 8.000');
+    expect(t).toContain('Datos sin actualizar: Lucid Bot.');
+    expect(t).not.toContain('Venta neta, sin devoluciones'); // la versión sencilla no se repite
+    expect(con(['pauta'], { meses: null })).toContain('no alcanzó a calcularlo');
+    const w = con(['wallet'], { dia, meses: [m, pasado] });
+    expect(w).toContain('Entró: $ 500.000\nCobros de la transportadora y otros: $ 60.000\nRetiros y traslados: $ 100.000\nFalta que entre: $ 80.000 de pedidos ya entregados\n⚠️ No cuadran 2 pedidos de este mes y el pasado:\n• 2: devueltos sin nota crédito');
+    // Otra empresa: nada de esto sale.
+    expect(con(['anuncios', 'ganancia', 'devoluciones', 'wallet'], {})).toContain('no hay novedades');
+  });
+  it('meta por internet: cuánto lleva, cuánto falta, el ritmo y la pauta', () => {
+    const f = { plata: (x: number) => `$${Math.round(x)}`, num: (x: number) => String(Math.round(x)), corto: (s: string) => s };
+    const m = { meta: 1000, meta_pauta: 100, dia: 10, dias: 30, neto: 200, pauta: 150, entregados: 20, en_camino: 5 };
+    const t = meta(m, 'Diciembre', f)[0]!;
+    expect(t).toContain('$1000, ya sin devoluciones ni fletes\nLlevas $200, el 20%\nFaltan $800: $40 por día\n🟠 A este ritmo cierras el mes en $600\nEn pedidos: son unos 100 entregados. Llevas 20 y 5 sin terminar');
+    expect(t).toContain('Pauta: $150 de $100. ⚠️ Vas $50 por encima\nPor cada $ 1.000 de pauta te entran $1333. La meta pide $10000');
+    expect(meta({ ...m, neto: 1000, pauta: 90 }, 'Diciembre', f)[0]).toMatch(/Cumplida[^]*\$90 de \$100\n/);
+    expect(meta({ ...m, neto: 0, dia: 30, pauta: null, entregados: 0 }, 'Diciembre', f)[0]).toMatch(/Faltaron \$1000\nPauta: sin datos/);
+    expect(meta({ ...m, neto: 198 }, 'Diciembre', f)[0]).toContain('el 20%'); // redondea
+    expect(meta({ ...m, neto: 999 }, 'Diciembre', f)[0]).toContain('el 99%'); // nunca 100 % si falta algo
+    expect(t).toContain('Por eso no dan igual');
+    expect(meta({ ...m, meta: null, meta_pauta: null }, 'Diciembre', f)[0]).toContain('Todavía no la has escrito');
+  });
+  it('anuncios, ganancia por producto y devoluciones', () => {
+    const an = (x: any) => ({ anuncio: 'Olla <2>', campana: 'Camp', activo: true, nota: 'subir', motivo: 'gana_bien', gasto: 100_000, pedidos: 12, devueltos: 1, gana_pedido: 15_000, ...x });
+    const anuncios = { anuncios: [an({}), an({ nota: 'apagar', motivo: 'sin_pedidos', pedidos: 0, gana_pedido: null }), an({ nota: 'dejar', activo: false, anuncio: 'Viejo' }), an({ nota: 'faltan_datos', motivo: 'sin_costo' }), an({ nota: 'faltan_datos', motivo: 'pocos' })] };
+    const ventas = { resumen: { entregados: 40, devueltos: 10, costo_devoluciones: 200_000 },
+      productos: [{ producto: 'OLLA', pedidos: 60, entregados: 30, devueltos: 8, queda: 90_000, costo_unidad: 5 }, { producto: 'VASO', pedidos: 9, entregados: 5, devueltos: 2, queda: -7_000, costo_unidad: 5 }, { producto: 'JARRA', pedidos: 9, entregados: 5, devueltos: 0, queda: null, costo_unidad: null }, { producto: 'NUEVO', pedidos: 3, entregados: 0, devueltos: 0, queda: 0, costo_unidad: 1 }],
+      devoluciones: [{ corte: 'producto', nombre: 'OLLA', pedidos: 60, entregados: 30, devueltos: 8, pct: 0.21, costo: 1 }, { corte: 'ciudad', nombre: 'Cali', pedidos: 6, entregados: 3, devueltos: 0, pct: 0, costo: 0 }] };
+    const t = armarMensaje({ ...base(), secciones: ['anuncios', 'ganancia', 'devoluciones'], internet: { anuncios, ventas } });
+    expect(t).toContain('🔴 Apagar:\n• Olla &lt;2&gt; (Camp): gastó $ 100.000 y no trajo pedidos\n🟢 Subir:\n• Olla &lt;2&gt; (Camp): gastó $ 100.000, 12 pedidos, deja $ 15.000 en cada uno');
+    expect(t).toContain('1 sin calificar porque falta el costo'); expect(t).toContain('1 todavía con muy pocos');
+    expect(t).toContain('• OLLA: 30 entregados, deja $ 90.000\n• VASO: 5 entregados, pierde $ 7.000\n• JARRA: 5 entregados, falta su costo');
+    expect(t).toContain('10 de 50 pedidos terminados (20%). En fletes costaron $ 200.000\nPor producto:\n• OLLA: 8 de 38');
+    expect(t).not.toMatch(/Viejo|NUEVO|Cali/);
   });
   it('pauta: compara con lo entregado, avisa si dejó de llegar y calla si no está conectada', () => {
     const mes = { mes: '2026-12', entregadas: 100, devueltas: 30, abiertas: 20, venta_neta: 10_000_000, pauta: 900_000, pauta_por_entregado: 9_000, queda: 7_000_000 };

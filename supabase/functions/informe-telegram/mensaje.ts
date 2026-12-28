@@ -1,5 +1,7 @@
 // Arma el texto del informe diario (HTML de Telegram). Sin red ni base: solo cifras → texto, para poder probarlo.
 
+import { anuncios, devoluciones, ganancia, pautaVentasEnvios, wallet, type Internet } from './internet.ts';
+
 export type Kpis = { ventas?: number; documentos?: number; ticket_promedio?: number; descuentos?: number; devoluciones?: number };
 export type Ventas = { kpis: Kpis; sucursales: { id: number; nombre: string; valor: number }[] };
 export type Datos = {
@@ -9,7 +11,7 @@ export type Datos = {
   por_agotarse: { n: number; top: { nombre: string; stock: number; dias: number }[] };
   quietos: { n: number; valor: number } | null;
 };
-export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera' | 'pauta';
+export type Seccion = 'ventas' | 'metas' | 'cambios' | 'agotados' | 'quietos' | 'enlinea' | 'logistica' | 'contabilidad' | 'proveedores' | 'cartera' | 'pauta' | 'anuncios' | 'ganancia' | 'devoluciones' | 'wallet';
 export type MesPauta = { mes: string; entregadas: number; devueltas: number; abiertas: number; venta_neta: number; pauta: number | null; pauta_tienda?: number; pauta_por_entregado: number | null; queda: number | null };
 export type Fila = { nombre: string; valor: number };
 export type Deuda = { total: number; vencido: number; mas_90: number; quienes: Fila[] };
@@ -30,6 +32,7 @@ export type Entrada = {
   } | null;
   contabilidad?: { entro: number; salio: number; compras_mes: number; compras_antes: number | null; egresos: { nombre: string; valor: number }[] } | null;
   pauta?: { falla: boolean; gasto_dia: number; meses: MesPauta[] } | null; // null = la empresa no paga pauta o Meta no está conectada
+  internet?: Internet; // solo la empresa que vende por internet
   prueba?: boolean;
 };
 
@@ -144,8 +147,17 @@ export function armarMensaje(e: Entrada): string {
     partes.push(x.join('\n'));
   }
 
+  // Ventas por internet. Si no están sus cifras (la empresa paga pauta pero no es la tienda de internet), sale la pauta sencilla de abajo.
+  const i = e.internet ?? {}, formato = { plata, num, corto };
+  const completa = va('pauta') ? pautaVentasEnvios(i, e.pauta?.gasto_dia ?? 0, e.pauta?.falla ?? true, e.dia, formato) : [];
+  partes.push(...completa);
+  if (va('anuncios')) partes.push(...anuncios(i.anuncios, formato));
+  if (va('ganancia')) partes.push(...ganancia(i.ventas, mes, formato));
+  if (va('devoluciones')) partes.push(...devoluciones(i.ventas, mes, formato));
+  if (va('wallet')) partes.push(...wallet(i, formato));
+
   // Pauta contra venta neta (gasto de Meta y guías de Effi)
-  if (va('pauta') && e.pauta) {
+  if (va('pauta') && e.pauta && !completa.length) {
     const { falla, gasto_dia, meses } = e.pauta;
     const x = [falla && !gasto_dia ? '📢 <b>Pauta de Facebook e Instagram</b>' : `📢 <b>Pauta del día: ${plata(gasto_dia)}</b> en Facebook e Instagram`];
     if (falla) x.push('⚠️ El gasto no se está actualizando. Revisa la llave de Meta en Configuración');
