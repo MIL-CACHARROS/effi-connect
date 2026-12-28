@@ -6,7 +6,7 @@ import { Panel, TablaScroll, Vacio } from "./ui";
 // Pauta contra venta neta: lo que se gastó en anuncios frente a lo que de verdad se entregó (sin devoluciones), por mes.
 export type MesNeto = {
   cuenta: string; mes: string; despachadas: number; entregadas: number; devueltas: number; abiertas: number; pct_devolucion: number | null;
-  venta_neta: number; cobros: number; pauta: number | null; pauta_por_entregado: number | null; queda: number | null;
+  venta_neta: number; cobros: number; pauta: number | null; pauta_tienda?: number; pauta_por_entregado: number | null; queda: number | null;
 };
 export type Anuncio = { anuncio_id: string; anuncio: string; campana: string | null; gasto: number; chats: number; por_chat: number | null; ultimo: string };
 
@@ -43,7 +43,8 @@ export function PautaNeta({ meses, error }: { meses: MesNeto[]; error?: string }
                   <td className="text-right num text-muted">{entero(m.abiertas)}</td>
                   <td className="text-right num">{dinero(m.venta_neta, m.cuenta)}</td>
                   <td className="text-right num text-muted">{dinero(m.cobros, m.cuenta)}</td>
-                  <td className="text-right num">{m.pauta == null ? <span className="text-amber">sin datos</span> : dinero(m.pauta, m.cuenta)}</td>
+                  <td className="text-right num">{m.pauta == null ? <span className="text-amber">sin datos</span> : dinero(m.pauta, m.cuenta)}
+                    {!!m.pauta_tienda && <span className="block text-xs text-muted">aparte, tienda física {dinero(m.pauta_tienda, m.cuenta)}</span>}</td>
                   <td className="text-right num">{dinero(m.pauta_por_entregado, m.cuenta)}</td>
                   <td className={`text-right num font-semibold ${Number(m.queda) < 0 ? "text-red" : ""}`}>{dinero(m.queda, m.cuenta)}</td>
                 </tr>

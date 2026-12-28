@@ -94,11 +94,13 @@ Solo datos de Effi, consultados en vivo: remisiones y facturas de venta del peri
 Effi es la verdad. Todo va con IVA incluido (venta, compra y costo): no se resta el IVA por pagar; lo que se resta son las devoluciones.
 
 - **Queda** = lo que movió la wallet por la guía (recaudo menos flete, 4x1.000, reliquidaciones y demás cobros) − costo del producto entregado − pauta. El comprobante de ingreso es el soporte del pago y nunca se suma.
+- **Wallet sin pedido** (`wallet_sin_pedido`): reliquidaciones, retenciones y otros movimientos sin guía entran en el total por su fecha. Si traen una guía que el panel no copió, son de pedidos más viejos: se muestran y no cambian el total.
 - **Cómo se une:** contacto de Lucid Bot (anuncio, número en Lucid Sales) → número de guía → guía de Effi → factura o remisión → nota crédito o devolución, comprobante de ingreso → wallet por guía inicial.
 - **Terminado:** entregado con dinero en la wallet (o pagado por fuera) y devuelto con su cobro. Lo demás no entra en la cuenta todavía.
 - **Devuelto:** se resta lo que cobró la wallet; el producto se cuenta como recuperado. **Indemnizado:** entra la indemnización y se resta el producto.
 - **Costo:** el que escribe el dueño; si no hay, el último costo de compra del artículo con el mismo nombre + 19 % (Colombia). El renglón FLETE de la guía no es un producto.
-- **Pauta de un pedido:** gasto del anuncio en las fechas ÷ pedidos que trajo. El total resta toda la pauta de las fechas.
+- **Pauta de un pedido:** gasto del anuncio en las fechas ÷ pedidos que trajo. El total resta toda la pauta de internet de las fechas.
+- **Pauta de la tienda física** (`pauta_tienda_campanas`): las campañas que el dueño marca no se restan a internet; salen aparte (`pauta_tienda`). El PyG de la empresa sí cuenta toda la pauta.
 - **No cuadran:** entregado sin dinero (5 días), dinero o factura con otro valor (más de $1.000), guía sin factura, factura anulada, devuelto sin nota crédito (7 días), entregado con nota crédito, entregado con la factura sin cobrar (15 días) y pedidos de Lucid cuya guía no está en Effi. De un documento solo se opina cuando su copia está completa para esa fecha.
 
 ## 9. Panel de operación
