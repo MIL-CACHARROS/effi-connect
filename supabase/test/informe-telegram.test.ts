@@ -151,6 +151,16 @@ describe('informe de Telegram', () => {
     expect(m).toContain('12 en oficina y 5 que no se pudieron entregar, por $ 1.500.000');
     expect(m).not.toMatch(/Septiembre|JARRA|VASO/);
   });
+  it('ganancia real: porcentaje con todo descontado y a dónde se va cada $ 100', () => {
+    const p = { producto: 'OLLA', pedidos: 40, entregados: 24, devueltos: 8, unidades: 24, venta: 2_400_000, costo: 1_200_000, cobros_cerrados: 720_000, cobros_devueltos: 240_000, pauta: 400_000 };
+    const ventas = { resumen: { entregados: 0, devueltos: 0, costo_devoluciones: 0 }, productos: [], devoluciones: [],
+      real: { desde: '2026-10-01', hasta: '2026-11-30', productos: [p, { ...p, producto: 'VASO', costo: 1_800_000, pedidos: 32 }, { ...p, producto: 'POCOS', entregados: 5 }, { ...p, producto: 'SIN COSTO', costo: null }] } };
+    const t = armarMensaje({ ...base(), secciones: ['ganancia'], internet: { ventas } });
+    // La misma cuenta que prueba apps/web/test/ganancia.test.ts: queda 6,67 %.
+    expect(t).toContain('(octubre y noviembre)</i>\n🟢 OLLA: <b>6,7%</b>\n   De cada $ 100: producto 50, flete y cobros 20, pauta 13,3, devoluciones 10\n🔴 VASO: <b>−21,7%</b>');
+    expect(t).not.toMatch(/POCOS|SIN COSTO/);
+    expect(armarMensaje({ ...base(), secciones: ['ganancia'], internet: { ventas: { ...ventas, real: null } } })).not.toContain('ganancia real');
+  });
   it('pauta: compara con lo entregado, avisa si dejó de llegar y calla si no está conectada', () => {
     const mes = { mes: '2026-12', entregadas: 100, devueltas: 30, abiertas: 20, venta_neta: 10_000_000, pauta: 900_000, pauta_por_entregado: 9_000, queda: 7_000_000 };
     const pauta = { falla: false, gasto_dia: 50_000, meses: [mes, { ...mes, mes: '2026-11', pauta: null, pauta_por_entregado: null, queda: null }] };

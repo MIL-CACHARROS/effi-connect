@@ -1325,6 +1325,10 @@ describe('migraciones de Supabase', () => {
     expect(await tg(`tg_internet_dia('GAN_CO', '${hoy}')`)).toMatchObject({ despachados: 6, valor: 1015000, wallet: { movimientos: 0 } });
     expect(await tg(`tg_internet_dia('GAN_CO', '2026-08-20')`)).toMatchObject({ despachados: 0, wallet: { movimientos: 3, entro: 0, cobros: 14000, traslados: -50000 } });
     expect((await tg(`tg_ventas_internet('GAN_CO', '${hoy}')`)).productos).toHaveLength(1);
+    const ventasTg = await tg(`tg_ventas_internet('GAN_CO', '${hoy}')`);
+    expect(Object.keys(ventasTg).sort()).toEqual(['devoluciones', 'meta_devoluciones', 'productos', 'real', 'resumen']); // nada se pierde al redefinirla
+    expect(ventasTg.meta_devoluciones).toMatchObject({ meta: 20 });
+    expect(ventasTg.meta_devoluciones).not.toHaveProperty('rescate');
     expect(await tg(`tg_anuncios('GAN_CO')`)).toHaveProperty('anuncios');
     for (const f of [`tg_internet_dia('WEB_CO', '${hoy}')`, `tg_ganancia_mes('WEB_CO', '${hoy}')`, `tg_ventas_internet('WEB_CO', '${hoy}')`, `tg_anuncios('WEB_CO')`]) expect(await tg(f)).toBeNull();
     for (const f of [`tg_internet_dia('GAN_CO', '${hoy}')`, `tg_ganancia_mes('GAN_CO', '${hoy}')`, `tg_ventas_internet('GAN_CO', '${hoy}')`, `tg_anuncios('GAN_CO')`]) {
@@ -1460,6 +1464,9 @@ describe('migraciones de Supabase', () => {
   it('los informes de varios meses tienen más tiempo que las demás consultas', async () => {
     expect((await db.query(`select proname n from pg_proc where 'statement_timeout=45s' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
       .toEqual(['app_ganancia_articulos', 'app_ganancia_internet', 'app_pedidos_ganancia', 'app_ventas_internet', 'ganancia_para_conector', 'pauta_para_conector']);
+    // Sin esto, la base repite listas enteras por cada pedido cuando calcula mal cuántos vienen.
+    expect((await db.query(`select proname n from pg_proc where 'enable_nestloop=off' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
+      .toEqual(['costos_internet', 'pedidos_ganancia', 'ventas_internet']);
   });
   it('el artículo original guardado manda sobre el nombre parecido; sin su costo no se inventa', async () => {
     await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ORIG_CO', 'Originales', 'tienda', 'CO', 'COP', 63);

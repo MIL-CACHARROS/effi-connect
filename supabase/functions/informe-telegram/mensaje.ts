@@ -1,6 +1,6 @@
 // Arma el texto del informe diario (HTML de Telegram). Sin red ni base: solo cifras → texto, para poder probarlo.
 
-import { anuncios, cadena, devoluciones, ganancia, metaDevoluciones, pautaVentasEnvios, wallet, type Internet } from './internet.ts';
+import { anuncios, cadena, devoluciones, ganancia, metaDevoluciones, pautaVentasEnvios, real, wallet, type Internet } from './internet.ts';
 
 export type Kpis = { ventas?: number; documentos?: number; ticket_promedio?: number; descuentos?: number; devoluciones?: number };
 export type Ventas = { kpis: Kpis; sucursales: { id: number; nombre: string; valor: number }[] };
@@ -153,7 +153,7 @@ export function armarMensaje(e: Entrada): string {
   partes.push(...completa);
   if (va('pauta')) partes.push(...cadena(i.cadena, mes, formato));
   if (va('anuncios')) partes.push(...anuncios(i.anuncios, formato));
-  if (va('ganancia')) partes.push(...ganancia(i.ventas, mes, formato));
+  if (va('ganancia')) partes.push(...ganancia(i.ventas, mes, formato), ...real(i.ventas ? i.ventas.real : null, formato));
   if (va('devoluciones')) partes.push(...metaDevoluciones(i.ventas, formato), ...devoluciones(i.ventas, mes, formato));
   if (va('wallet')) partes.push(...wallet(i, formato));
 

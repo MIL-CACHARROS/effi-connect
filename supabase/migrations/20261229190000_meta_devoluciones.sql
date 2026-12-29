@@ -117,7 +117,8 @@ create or replace function public.tg_ventas_internet(p_cuenta text, p_hasta date
 language sql stable security definer set search_path = '' as $$
   select case when p_cuenta = public.app_tienda_internet() then (
     select jsonb_build_object('resumen', d -> 'resumen', 'productos', d -> 'productos', 'devoluciones', d -> 'devoluciones',
-      'meta_devoluciones', public.devoluciones_internet(p_cuenta, (now() at time zone 'America/Bogota')::date, false) - 'rescate')
+      'meta_devoluciones', public.devoluciones_internet(p_cuenta, (now() at time zone 'America/Bogota')::date, false) - 'rescate',
+      'real', (select g.datos from public.ganancia_guardada g where g.cuenta = p_cuenta and g.tipo = 'internet' order by g.mes desc limit 1))
     from (select public.ventas_internet(p_cuenta, date_trunc('month', p_hasta)::date, p_hasta) as d) z) end;
 $$;
 
