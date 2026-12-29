@@ -1093,6 +1093,8 @@ describe('migraciones de Supabase', () => {
     expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ chats: 9, cobros_cerrados: 28000, paso: 'esperar' });
     const paso = async (...a: (number | boolean | null)[]) => (await db.query<{ p: string }>(`select public.paso_internet($1, $2, $3, $4, $5, $6, $7, $8) p`, a)).rows[0]!.p;
     expect(await paso(60000, 0, 0, 0, 0, 0, 0, false)).toBe('no_vende');
+    expect(await paso(500000, 4, 0, 1, 0, 20000, 0, false)).toBe('pauta_cara'); // casi todo en camino, pero cada pedido ya costó 125.000
+    expect(await paso(100000, 4, 0, 1, 0, 20000, 0, false)).toBe('esperar');
     expect(await paso(null, 9, 9, 0, 900000, 90000, 450000, false)).toBe('falta_pauta');
     expect(await paso(10000, 9, 9, 0, 900000, 90000, null, true)).toBe('falta_costo');
     expect(await paso(100000, 10, 10, 0, 1000000, 100000, 500000, false)).toBe('gana');
@@ -1123,6 +1125,20 @@ describe('migraciones de Supabase', () => {
     const tgCadena = (cta: string) => db.query<{ d: any }>(`select public.tg_cadena_internet('${cta}', (now() at time zone 'America/Bogota')::date) d`).then((r) => r.rows[0]!.d);
     expect(await tgCadena('WEB_CO')).toMatchObject({ sin_cerrar: { sin_confirmar: 0, no_subieron: 0, valor: 0 } });
     expect(await tgCadena('NETA_CO')).toBeNull();
+    // Los consejos de la Consola se cruzan con el gasto de sus anuncios; el dueño manda sobre su estado y nada se borra.
+    const consola = (x: object) => db.query(`select public.consola_guardar($1::jsonb)`, [JSON.stringify([{ clave: 'olla-sin-mensaje', titulo: 'T', hacer: 'H', anuncios: ['111111111'], ...x }])]);
+    await consola({}); await consola({ clave: 'otro-consejo', anuncios: [], resuelto: true });
+    expect((await tgCadena('WEB_CO')).consejos).toMatchObject([{ titulo: 'T', hacer: 'H', anuncios: ['111111111'] }]);
+    const verConsola = (q: string) => como(q, () => db.query<{ d: any }>(`select public.app_consola_ver() d`)).then((r) => r.rows[0]!.d);
+    expect(await verConsola(otro)).toBeNull();
+    await expect(como(otro, () => db.query(`select public.app_consola_marcar('olla-sin-mensaje', 'resuelto')`))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.app_consola_marcar('olla-sin-mensaje', 'descartado')`));
+    await consola({ titulo: 'T2' }); // una lectura nueva no revive lo descartado
+    expect((await verConsola(dueno)).find((c: any) => c.clave === 'olla-sin-mensaje')).toMatchObject({ estado: 'descartado', titulo: 'T2' });
+    expect(await verConsola(dueno)).toHaveLength(2);
+    expect((await tgCadena('WEB_CO')).consejos).toEqual([]);
+    expect((await como(dueno, () => db.query(`select * from public.consola_consejos`))).rows).toEqual([]);
+    await expect(como(dueno, () => db.query(`select public.consola_guardar('[]')`))).rejects.toThrow(/permission denied/);
     expect((await como(dueno, () => db.query(`select * from public.lucid_sin_cerrar`))).rows).toEqual([]);
     await expect(como(dueno, () => db.query(`select public.tg_cadena_internet('WEB_CO', '2026-09-30')`))).rejects.toThrow(/permission denied/);
     expect(await pantalla(otro)).toBeNull();

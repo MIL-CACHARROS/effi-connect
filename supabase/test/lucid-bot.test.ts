@@ -10,8 +10,8 @@ describe('conector de Lucid Bot', () => {
     expect((await pedir('initialize', { protocolVersion: '2025-06-18' })).result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'lucid-bot' } });
     expect((await pedir('initialize', { protocolVersion: 'otra' })).result.protocolVersion).toBe('2025-11-25');
     const { tools } = (await pedir('tools/list')).result;
-    expect(tools).toHaveLength(HERRAMIENTAS.length + 3);
-    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: t.name !== 'guardar_lucid_sales', destructiveHint: t.name === 'guardar_lucid_sales' });
+    expect(tools).toHaveLength(HERRAMIENTAS.length + 5);
+    for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: !t.name.startsWith('guardar_'), destructiveHint: t.name.startsWith('guardar_') });
     expect(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, null)).toBeNull();
     expect((await atender([], null))!.error.code).toBe(-32600);
     expect((await pedir('resources/list')).error.code).toBe(-32601);
@@ -63,6 +63,21 @@ describe('conector de Lucid Bot', () => {
     expect(guardado[0].mes).toBe('2026-12-01');
     expect(JSON.stringify(guardado)).not.toContain('telefono'); // solo pasan los campos conocidos
     expect(JSON.parse((await usar2('ver_lucid_sales', {})).content[0].text)).toHaveLength(1);
+  });
+  it('guarda los consejos de la Consola sin datos de clientes', async () => {
+    const guardado: any[] = [];
+    const consola = { ver: async () => guardado, guardar: async (c: unknown) => { guardado.push(...(c as any[])); } };
+    const usar3 = async (name: string, args: unknown) =>
+      ((await atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, null, null, null, consola)) as any).result;
+    const c = { clave: 'vaso-sin-mensaje', titulo: 'El vaso no tiene mensaje inicial.', hacer: 'Ponerle mensaje', anuncios: ['120000000000000001'], extra: 'x' };
+    for (const malo of [{ clave: 'Con Espacio' }, { titulo: '' }, { hacer: 'Llamar al 300 000 0001' }, { detalle: 'ana@example.com' }, { anuncios: ['1 or 1'] }]) {
+      expect((await usar3('guardar_consejos_consola', { consejos: [{ ...c, ...malo }] })).isError).toBe(true);
+    }
+    expect((await usar3('guardar_consejos_consola', { consejos: [] })).isError).toBe(true);
+    expect(guardado).toEqual([]);
+    expect((await usar3('guardar_consejos_consola', { consejos: [c] })).isError).toBe(false);
+    expect(guardado).toEqual([{ clave: c.clave, titulo: 'El vaso no tiene mensaje inicial', detalle: null, hacer: c.hacer, anuncios: c.anuncios, resuelto: false }]);
+    expect(JSON.parse((await usar3('ver_consejos_consola', {})).content[0].text)).toHaveLength(1);
   });
   it('explica los fallos con palabras sencillas', async () => {
     expect((await usar('cuenta', {}, null)).result.content[0].text).toContain('Falta pegar la API key');
