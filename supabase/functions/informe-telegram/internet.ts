@@ -15,7 +15,9 @@ export type Mes = {
 };
 export type Corte = { corte: string; nombre: string; pedidos: number; entregados: number; devueltos: number; pct: number | null; costo: number };
 export type Producto = { producto: string; pedidos: number; entregados: number; devueltos: number; queda: number | null; costo_unidad: number | null };
-export type VentasMes = { resumen: { entregados: number; devueltos: number; costo_devoluciones: number }; productos: Producto[]; devoluciones: Corte[] };
+export type VentasMes = { resumen: { entregados: number; devueltos: number; costo_devoluciones: number }; productos: Producto[]; devoluciones: Corte[]; real?: Real | null };
+// La cuenta guardada de la pantalla «Ganancia por artículo»: los dos últimos meses completos.
+export type Real = { desde: string; hasta: string; productos: { producto: string; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; costo: number | null; pauta: number | null; cobros_cerrados: number; cobros_devueltos: number }[] };
 export type Anuncios = {
   anuncios: { anuncio_id?: string; anuncio: string | null; campana: string | null; activo: boolean; nota: string; motivo: string; gasto: number | null; pedidos: number; devueltos: number; gana_pedido: number | null }[];
 };
@@ -152,6 +154,21 @@ export function ganancia(v: Parte<VentasMes>, mes: string, { plata, num, corto }
   const p = v.productos.filter((x) => x.entregados + x.devueltos > 0).slice(0, 8);
   if (!p.length) return [];
   return [[titulo, ...p.map((x) => `• ${corto(x.producto, 40)}: ${num(x.entregados)} entregados, ${x.queda == null ? 'falta su costo' : x.queda < 0 ? `pierde ${plata(-x.queda)}` : `deja ${plata(x.queda)}`}`), 'Ya con transportadora, costo con IVA y pauta.'].join('\n')];
+}
+
+// El porcentaje real de la página web. Misma cuenta que apps/web/src/lib/ganancia.ts: si cambia allá, cambia aquí.
+export function real(r: Real | null | undefined, { corto }: Formato): string[] {
+  const filas = (r?.productos ?? []).filter((p) => p.entregados + p.devueltos >= 30 && p.venta > 0 && p.costo != null && p.pauta != null)
+    .sort((a, b) => b.entregados + b.devueltos - a.entregados - a.devueltos).slice(0, 6);
+  if (!r || !filas.length) return [];
+  const uno = (x: number) => Math.abs(x).toFixed(1).replace('.', ',').replace(/,0$/, '');
+  const mes = (d: string) => MESES[Number(d.slice(5, 7)) - 1]!.toLowerCase();
+  const x = filas.map((p) => {
+    const de = (v: number) => (v / p.venta) * 100, pauta = p.pauta! * (p.entregados + p.devueltos) / p.pedidos;
+    const queda = de(p.venta - p.costo! - p.cobros_cerrados - pauta), cero = uno(queda) === '0';
+    return `${cero ? '🟠' : queda > 0 ? '🟢' : '🔴'} ${corto(p.producto, 40)}: <b>${queda < 0 && !cero ? '−' : ''}${uno(queda)}%</b>\n   De cada $ 100: producto ${uno(de(p.costo!))}, flete y cobros ${uno(de(p.cobros_cerrados - p.cobros_devueltos))}, pauta ${uno(de(pauta))}, devoluciones ${uno(de(p.cobros_devueltos))}`;
+  });
+  return [[`💯 <b>Tu ganancia real en la página web</b> <i>(${mes(r.desde)} y ${mes(r.hasta)})</i>`, ...x, 'Porcentaje sobre la venta, con todo descontado. Son meses ya cerrados: los pedidos nuevos todavía se pueden devolver.'].join('\n')];
 }
 
 export function devoluciones(v: Parte<VentasMes>, mes: string, { plata, num, corto }: Formato): string[] {
