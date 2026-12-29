@@ -13,7 +13,7 @@ export type SinCerrar = { contacto_id: string; motivo: "sin_confirmar" | "telefo
 // El color y las dos frases salen del paso que calcula la base (paso_internet).
 const PASOS: Record<Paso, [Semaforo, string, string]> = {
   no_vende: ["rojo", "Gastó y no vendió", "Páusalo y pasa esa plata al que sí vende"],
-  pauta_cara: ["rojo", "La pauta cuesta más de lo que deja", "Cambia el video o baja el gasto, y revisa cómo cierra el chat"],
+  pauta_cara: ["rojo", "La pauta cuesta más de lo que deja", "Páusalo o cambia el video, y revisa cómo cierra el chat"],
   devoluciones: ["rojo", "Se va en devoluciones", "Confirma cada pedido antes de despachar y revisa las ciudades"],
   precio: ["rojo", "El precio no cubre producto y flete", "Sube el precio o vende dos unidades por envío"],
   gana_devuelve: ["naranja", "Gana, pero devuelve mucho", "Confirma cada pedido antes de despachar"],
@@ -91,7 +91,8 @@ export function CadenaInternet({ datos, plata }: { datos: DatosInternet; plata: 
             <thead><tr><th>{por === "anuncio" ? "Anuncio" : "Producto"}</th><th>Qué pasa y qué hacer</th><T>Queda</T><T>Pauta</T><T>Chats</T>{por === "anuncio" && <T>Por rescatar</T>}<T>Pedidos</T><T>Pauta por pedido</T><T>Entregados</T><T>Devueltos</T><T>En camino</T><T>Venta entregada</T><T>Transportadora</T><T>Flete de lo que va en camino</T><T>Costo con IVA</T></tr></thead>
             <tbody>
               {filas.map((f) => {
-                const [color, pasa, hacer] = PASOS[f.paso];
+                const [color, pasa, nota] = PASOS[f.paso];
+                const hacer = f.paso === "gana" && Number(f.queda) < 0 ? "Gana en lo terminado. Sale en rojo porque le falta entregar lo que va en camino" : nota;
                 return (
                   <tr key={f.id}>
                     <td className="max-w-[16rem]"><span className="block truncate font-medium" title={f.nombre}>{f.nombre}</span>{f.detalle && <span className="block truncate text-xs text-muted">{f.detalle}</span>}</td>
