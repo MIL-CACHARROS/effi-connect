@@ -1486,6 +1486,7 @@ describe('migraciones de Supabase', () => {
     await expect(persona(dueno, '88', 'Ana Pérez')).rejects.toThrow(/empieza por @/);
     await expect(persona(dueno, '88', '@ana_demo', ['otra'])).rejects.toThrow(/check/);
     await expect(persona(dueno, '-88', '@grupo_demo')).rejects.toThrow(/ya no está/);
+    await persona(dueno, '88', '@ana_demo', ['pauta', 'anuncios', 'ganancia', 'devoluciones', 'wallet']);
     await persona(dueno, '88', 'ana_demo');
     await persona(dueno, '89', '@beto_demo');
     await guardar(dueno, true, 20);

@@ -17,15 +17,15 @@ export type Corte = { corte: string; nombre: string; pedidos: number; entregados
 export type Producto = { producto: string; pedidos: number; entregados: number; devueltos: number; queda: number | null; costo_unidad: number | null };
 export type VentasMes = { resumen: { entregados: number; devueltos: number; costo_devoluciones: number }; productos: Producto[]; devoluciones: Corte[] };
 export type Anuncios = {
-  anuncios: { anuncio: string | null; campana: string | null; activo: boolean; nota: string; motivo: string; gasto: number | null; pedidos: number; devueltos: number; gana_pedido: number | null }[];
+  anuncios: { anuncio_id?: string; anuncio: string | null; campana: string | null; activo: boolean; nota: string; motivo: string; gasto: number | null; pedidos: number; devueltos: number; gana_pedido: number | null }[];
 };
 // undefined = no se pidió; null = se pidió y no se pudo calcular; false = esa empresa no vende por internet.
 export type Parte<T> = T | null | false | undefined;
 export type Internet = { dia?: Parte<Dia>; meses?: Parte<Mes[]>; ventas?: Parte<VentasMes>; anuncios?: Parte<Anuncios> };
 
-const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+export const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const NOTAS: [string, string][] = [['apagar', '🔴 Apagar'], ['mejorar', '🟠 Mejorar'], ['subir', '🟢 Subir'], ['dejar', '🔵 Dejar igual']];
-const AVISOS: Record<string, string> = {
+export const AVISOS: Record<string, string> = {
   sin_dinero: 'entregados hace más de 5 días y sin entrar la plata', dinero_distinto: 'entró un valor distinto al de la guía', sin_factura: 'guías sin factura',
   factura_anulada: 'con la factura anulada', valor_distinto: 'con guía y factura por valores distintos', sin_nota: 'devueltos sin nota crédito',
   nota_en_entregado: 'entregados que tienen nota crédito', sin_comprobante: 'entregados sin comprobante de ingreso',

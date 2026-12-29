@@ -24,7 +24,7 @@ import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias,
 
 import type { Internet, Parte } from './internet.ts';
 import { crearVoz, hablar } from './voz.ts';
-import { detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, tocaVentas, type Persona, type Previa } from './llamadas.ts';
+import { detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, tocaInternet, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -437,11 +437,15 @@ async function llamadas() {
     const cuentas_ = listo && (quieren('pagos', sumarDias(hoy, -6)) || quieren('cartera', sumarDias(hoy, -6))) ? await cartera(mcp!, hoy).catch(falla('cartera')) : null;
     const bloques: D[] = quieren('cajas') ? await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`).catch(falla('cajas')) ?? [] : [];
     const cajas = (bloques[0]?.datos?.alertas ?? []).find((x: D) => /cajas? abierta/i.test(String(x.titulo)))?.cantidad;
+    // Los productos y las devoluciones se miran con el mes ya andado: hasta el 15, los del mes pasado.
+    const pedidas = tocaInternet(hora) ? (['pauta', 'anuncios', 'ganancia', 'devoluciones', 'wallet'] as Seccion[]).filter((x) => quieren(x, sumarDias(hoy, -6))) : [];
+    const corte = Number(hoy.slice(8)) <= 15 ? sumarDias(inicioMes(hoy), -1) : hoy, delMes: Seccion[] = pedidas.filter((x) => x === 'ganancia' || x === 'devoluciones');
+    const web: Internet = pedidas.length ? { ...(await internet(c, hoy, pedidas.filter((x) => !delMes.includes(x)))), ...(delMes.length ? { ventas: (await internet(c, corte, delMes)).ventas } : {}) } : {};
     // Lo que nadie tiene marcado no se anota ni gasta llamada.
     const grupos = repartir({
       informe_fallo: informe ? informe.mensaje ?? '' : null, envios: envios ?? null, umbral_envios: a.envios,
       agotados: datos?.agotados.top ?? [], ventas, moneda: c.divisa || 'COP',
-      pagos: cuentas_?.pagar ? { vence_semana: cuentas_.vence_semana, vencido: cuentas_.pagar.vencido } : null, cartera: cuentas_?.cobrar ?? null, cajas: Number(cajas ?? 0),
+      pagos: cuentas_?.pagar ? { vence_semana: cuentas_.vence_semana, vencido: cuentas_.pagar.vencido } : null, cartera: cuentas_?.cobrar ?? null, cajas: Number(cajas ?? 0), internet: web, mes_ventas: corte.slice(0, 7),
     }, personas, previas, c.slug, hoy);
     if (!grupos.length) { resumen[c.slug] = 'sin novedades'; continue; }
     const tanda = crypto.randomUUID();
