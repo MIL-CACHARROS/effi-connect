@@ -1400,6 +1400,30 @@ describe('migraciones de Supabase', () => {
     expect((await db.query(`select c.producto p, c.costo::int c from public.costos_internet('CODIGO_CO') c join public.inv_articulos a on a.cuenta = 'CODIGO_CO' and a.descripcion = c.producto and not a.compras order by 2`)).rows)
       .toEqual([{ p: 'JARRA AZUL MARCA + TAPA RF 500', c: 119 }, { p: 'PLANCHA MARCA 601/602', c: 238 }]);
   });
+  it('los informes de varios meses tienen más tiempo que las demás consultas', async () => {
+    expect((await db.query(`select proname n from pg_proc where 'statement_timeout=45s' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
+      .toEqual(['app_pedidos_ganancia', 'app_ventas_internet', 'pauta_para_conector']);
+  });
+  it('el artículo original guardado manda sobre el nombre parecido; sin su costo no se inventa', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ORIG_CO', 'Originales', 'tienda', 'CO', 'COP', 63);
+      insert into public.inv_articulos (cuenta, id, descripcion, compras, costo_ultimo, iva) values
+        ('ORIG_CO', 1, 'VASO RF1', true, 100, 19), ('ORIG_CO', 2, 'TAZA', true, 200, 5), ('ORIG_CO', 3, 'NADA', true, 0, 19),
+        ('ORIG_CO', 4, 'VASO RF 1', false, 0, 19), ('ORIG_CO', 5, 'JUEGO', false, 0, 19), ('ORIG_CO', 6, 'JUEGO SIN COSTO', false, 0, 19)`);
+    const costos = async () => Object.fromEntries((await db.query<{ p: string; c: number }>(`select producto p, costo::int c from public.costos_internet('ORIG_CO')`)).rows.map((r) => [r.p, r.c]));
+    expect(await costos()).toEqual({ 'VASO RF1': 119, TAZA: 210, 'VASO RF 1': 119 });
+    await db.exec('begin');
+    try {
+      await db.exec(`create or replace function public.app_tienda_internet() returns text language sql stable as $$ select 'ORIG_CO' $$`);
+      const guardar = (c: unknown) => db.query(`select public.combos_guardar($1)`, [JSON.stringify(c)]);
+      await guardar([{ combo: 4, articulos: [{ articulo: 2, cantidad: 1 }] }, { combo: 5, articulos: [{ articulo: 1, cantidad: 2 }, { articulo: 2, cantidad: 1 }] },
+        { combo: 6, articulos: [{ articulo: 1, cantidad: 1 }, { articulo: 3, cantidad: 1 }] }]);
+      expect(await costos()).toEqual({ 'VASO RF1': 119, TAZA: 210, 'VASO RF 1': 210, JUEGO: 448 });
+      await guardar([{ combo: 4, articulos: [{ articulo: 1, cantidad: 1 }] }]); // corrige uno y deja los demás
+      const { rows: [{ v }] } = await db.query<{ v: any[] }>(`select public.combos_ver() v`);
+      expect(v.map((c) => [c.combo, c.costo_con_iva, c.articulos.length])).toEqual([[6, null, 2], [5, 448, 2], [4, 119, 1]]);
+      await expect(guardar([{ combo: 4, articulos: [{ articulo: 99, cantidad: 1 }] }])).rejects.toThrow('no está en el panel');
+    } finally { await db.exec('rollback'); }
+  });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const emp = '00000000-0000-0000-0000-0000000000e5';
