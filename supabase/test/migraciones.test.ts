@@ -1114,7 +1114,7 @@ describe('migraciones de Supabase', () => {
     // La cadena: lo que falta para la cuenta completa, el paso donde se pierde y los pedidos por rescatar.
     expect(v.resumen).toMatchObject({ cobros: 28000, cobros_cerrados: 28000, costo: 40000, sin_costo: 1, chats: 10 });
     expect(v.anuncios.map((a: any) => a.paso)).toEqual(['esperar', 'esperar']);
-    expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ chats: 9, cobros_cerrados: 28000, paso: 'esperar' });
+    expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ chats: 9, cobros_cerrados: 28000, cobros_devueltos: 18000, paso: 'esperar' });
     const paso = async (...a: (number | boolean | null)[]) => (await db.query<{ p: string }>(`select public.paso_internet($1, $2, $3, $4, $5, $6, $7, $8) p`, a)).rows[0]!.p;
     expect(await paso(60000, 0, 0, 0, 0, 0, 0, false)).toBe('no_vende');
     expect(await paso(500000, 4, 0, 1, 0, 20000, 0, false)).toBe('pauta_cara'); // casi todo en camino, pero cada pedido ya costó 125.000
@@ -1294,6 +1294,15 @@ describe('migraciones de Supabase', () => {
     expect(l.meses).toHaveLength(2);
     expect(l.fuentes.map((f: any) => f.fuente)).toEqual(['effi', 'documentos', 'lucid_bot', 'lucid_sales', 'pauta']);
     expect(await lista(otro)).toBeNull();
+    // La ganancia real usa los dos últimos meses completos con 28 días de cerrados: los nuevos aún se pueden devolver.
+    const real = async (dia: string) => (await db.query<{ d: any }>(`select public.ganancia_internet_real('GAN_CO', $1) d`, [dia])).rows[0]!.d;
+    expect((({ desde, hasta }) => [desde, hasta])(await real('2026-12-29'))).toEqual(['2026-10-01', '2026-11-30']);
+    expect((({ desde, hasta }) => [desde, hasta])(await real('2026-12-27'))).toEqual(['2026-09-01', '2026-10-31']);
+    const web = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_ganancia_internet() d`)).then((r) => r.rows[0]!.d);
+    expect(await web(dueno)).not.toHaveProperty('calculado_en'); // sin guardar todavía: se calcula en el momento
+    await db.query(`select public.ganancia_guardar_internet()`); await db.query(`select public.ganancia_guardar_internet()`);
+    expect(await web(dueno)).toMatchObject({ calculado_en: expect.any(String), productos: expect.any(Array) });
+    expect(await web(otro)).toBeNull();
     const app = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_pedidos_ganancia('2020-01-01', '2030-01-01') d`)).then((r) => r.rows[0]!.d);
     expect((await app(dueno))).toMatchObject({ cuenta: 'GAN_CO', total_filas: 6 });
     expect(await app(otro)).toBeNull();
@@ -1402,7 +1411,7 @@ describe('migraciones de Supabase', () => {
   });
   it('los informes de varios meses tienen más tiempo que las demás consultas', async () => {
     expect((await db.query(`select proname n from pg_proc where 'statement_timeout=45s' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
-      .toEqual(['app_pedidos_ganancia', 'app_ventas_internet', 'pauta_para_conector']);
+      .toEqual(['app_ganancia_articulos', 'app_ganancia_internet', 'app_pedidos_ganancia', 'app_ventas_internet', 'ganancia_para_conector', 'pauta_para_conector']);
   });
   it('el artículo original guardado manda sobre el nombre parecido; sin su costo no se inventa', async () => {
     await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ORIG_CO', 'Originales', 'tienda', 'CO', 'COP', 63);
@@ -1547,6 +1556,13 @@ describe('migraciones de Supabase', () => {
       ['dudoso', 4, 1190, 119000, -117810], ['pierde', 2, 9450, 10500, -1050], ['sin_costo', 3, 238, null, null]]);
     const nov = await ver(dueno, '2026-11-15');
     expect([nov.devoluciones, nov.sucursales[0].ganancia]).toEqual([null, 36600]);
+    // Guardada: abrir la pantalla solo lee, y sigue siendo solo del dueño y los socios.
+    await db.query(`insert into public.ganancia_guardada (cuenta, tipo, mes, datos) values ('GART_CO', 'articulos', '2026-12-01', '{"dias": 7}')`);
+    expect(await ver(dueno, '2026-12-15')).toMatchObject({ dias: 7, calculado_en: expect.any(String) });
+    expect(await ver(emp)).toBeNull();
+    await db.query(`select public.ganancia_guardar_articulos()`); await db.query(`select public.ganancia_guardar_articulos()`);
+    expect((await db.query(`select 1 from public.ganancia_guardada where cuenta = 'GART_CO' and tipo = 'articulos'`)).rows.length).toBeGreaterThanOrEqual(2);
+    expect((await como(dueno, () => db.query(`select * from public.ganancia_guardada`))).rows).toEqual([]);
     await expect(como(dueno, () => db.query(`select public.ganancia_articulos('GART_CO', '2026-12-01')`))).rejects.toThrow(/permission denied/);
     expect((await db.query<{ r: any[] }>(`select public.ganancia_para_conector('2026-12-01') r`)).rows[0]!.r.map((x) => x.cuenta)).toContain('GART_CO');
   });

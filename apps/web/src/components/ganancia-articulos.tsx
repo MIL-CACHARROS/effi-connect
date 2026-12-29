@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { entero, pct } from "@/lib/formato";
+import { entero, haceCuanto, pct } from "@/lib/formato";
 import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
 
 // Ganancia de las sucursales físicas (RPC app_ganancia_articulos): resumen por sucursal y los artículos que hay que revisar.
 type Estado = "pierde" | "sin_costo" | "dudoso";
 type Sucursal = { sucursal: number; nombre: string; internet: boolean; venta: number; venta_con_costo: number; costo: number | null; ganancia: number | null; venta_sin_costo: number; venta_dudosa: number; perdida: number };
 type Articulo = { estado: Estado; id: number; nombre: string; referencia: string | null; sucursal: string; unidades: number; venta: number; precio: number; costo_unidad: number | null; ganancia: number | null };
-export type DatosGanancia = { mes: string; dias: number; devoluciones: number | null; sucursales: Sucursal[]; conteos: Record<Estado | "gana", number>; articulos: Articulo[] };
+export type DatosGanancia = { calculado_en?: string; mes: string; dias: number; devoluciones: number | null; sucursales: Sucursal[]; conteos: Record<Estado | "gana", number>; articulos: Articulo[] };
 
 const plata = (v: number | null) => (v == null ? "—" : `${v < 0 ? "-" : ""}$${entero(Math.abs(Math.round(v)))}`);
 const CAMPO = "rounded-lg border border-line bg-panel px-2.5 py-1.5 text-sm outline-none focus:border-blue min-w-0";
@@ -35,9 +35,9 @@ export function GananciaArticulos({ datos: d, cuentas, cuenta, mes, meses }: { d
       <section className="card mb-4 flex flex-wrap items-end gap-3 p-4">
         <label className="grid gap-1 text-xs text-muted">Empresa<select value={cuenta} onChange={(e) => ir(e.target.value, mes)} className={CAMPO}>{cuentas.map((c) => <option key={c.slug} value={c.slug}>{c.nombre}</option>)}</select></label>
         <label className="grid gap-1 text-xs text-muted">Mes<select value={mes} onChange={(e) => ir(cuenta, e.target.value)} className={CAMPO}>{meses.map((m) => <option key={m} value={m}>{nombreMes(m)}</option>)}</select></label>
-        <p className="text-xs text-muted">{entero(d.dias)} días contados</p>
+        <p className="text-xs text-muted">{entero(d.dias)} días contados{d.calculado_en && <span suppressHydrationWarning> · calculado {haceCuanto(d.calculado_en)}</span>}</p>
       </section>
-      {!d.sucursales.length ? <Vacio>Todavía no hay ventas contadas de este mes.</Vacio> : (
+      {!d.sucursales.length ? <Vacio>El panel no tiene guardadas las ventas por artículo de este mes.</Vacio> : (
         <>
           <section className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Kpi etiqueta="Ganancia comprobada" valor={conCosto ? plata(suma("ganancia")) : "—"} nota={conCosto ? `${pct(suma("ganancia") / conCosto)} sobre ${plata(conCosto)} de venta con costo` : "Ningún artículo tiene costo en Effi"} acento />
@@ -79,7 +79,7 @@ export function GananciaArticulos({ datos: d, cuentas, cuenta, mes, meses }: { d
                 <tbody>
                   {filas.map((a) => (
                     <tr key={`${a.id}-${a.sucursal}`}>
-                      <td className="max-w-[20rem] whitespace-normal">{a.nombre}<span className="block text-xs text-muted">ID {a.id}</span></td><td>{a.sucursal}</td>
+                      <td className="min-w-[12rem] max-w-[20rem] whitespace-normal!">{a.nombre}<span className="block text-xs text-muted">ID {a.id}</span></td><td>{a.sucursal}</td>
                       <td className="num">{entero(a.unidades)}</td><td className="num">{plata(a.precio)}</td><td className="num">{plata(a.costo_unidad)}</td>
                       <td className="num font-semibold">{estado === "pierde" ? plata(a.ganancia == null ? null : -a.ganancia) : plata(a.venta)}</td>
                     </tr>
