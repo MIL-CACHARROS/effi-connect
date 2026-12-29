@@ -1301,6 +1301,15 @@ describe('migraciones de Supabase', () => {
       expect((await db.query<{ p: string; c: number }>(`select producto p, costo::int c from public.costos_internet($1) order by 1`, [cuenta])).rows).toEqual([{ p: 'CON CINCO', c: 210 }, { p: 'SOLO MANUAL', c: 119 }]);
     }
   });
+  it('historia desde octubre: pide solo lo que falta antes de la carga inicial y no se repite', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, activa) values ('HIS_CO', 'Historia', 'tienda', 'CO', 'COP', 51, true), ('HIS_VIEJA_CO', 'Con todo', 'tienda', 'CO', 'COP', 52, true);
+      insert into public.effi_sync_jobs (cuenta, recurso, desde_utc, hasta_utc, avance_utc, estado) select c, r, d::timestamptz, '2026-12-17Z', '2026-12-17Z', 'listo'
+        from (values ('HIS_CO', '2026-10-18Z'), ('HIS_VIEJA_CO', '2026-01-01Z')) x(c, d), unnest(array['guias', 'wallet', 'hist']) r`);
+    const sql = readFileSync(new URL('../migrations/20261229030000_historia_desde_octubre.sql', import.meta.url), 'utf8');
+    await db.exec(sql); await db.exec(sql);
+    expect((await db.query(`select cuenta, recurso, hasta_utc = '2026-10-18Z' as hasta from public.effi_sync_jobs where cuenta like 'HIS%' and estado = 'pendiente' order by id`)).rows)
+      .toEqual(['guias', 'wallet', 'hist'].map((recurso) => ({ cuenta: 'HIS_CO', recurso, hasta: true })));
+  });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const emp = '00000000-0000-0000-0000-0000000000e5';
