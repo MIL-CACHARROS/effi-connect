@@ -1412,6 +1412,9 @@ describe('migraciones de Supabase', () => {
   it('los informes de varios meses tienen más tiempo que las demás consultas', async () => {
     expect((await db.query(`select proname n from pg_proc where 'statement_timeout=45s' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
       .toEqual(['app_ganancia_articulos', 'app_ganancia_internet', 'app_pedidos_ganancia', 'app_ventas_internet', 'ganancia_para_conector', 'pauta_para_conector']);
+    // Sin esto, la base repite listas enteras por cada pedido cuando calcula mal cuántos vienen.
+    expect((await db.query(`select proname n from pg_proc where 'enable_nestloop=off' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))
+      .toEqual(['costos_internet', 'pedidos_ganancia', 'ventas_internet']);
   });
   it('el artículo original guardado manda sobre el nombre parecido; sin su costo no se inventa', async () => {
     await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('ORIG_CO', 'Originales', 'tienda', 'CO', 'COP', 63);
