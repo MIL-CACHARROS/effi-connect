@@ -112,7 +112,9 @@ Effi es la verdad. Todo va con IVA incluido (venta, compra y costo): no se resta
 - **Sucursales físicas**: precio que pagó el cliente con IVA − costo de Effi con el IVA del artículo (último, promedio o manual: el primero mayor que cero). El porcentaje es sobre el precio de venta. Solo este mes y el anterior.
 - Sin costo no es ganancia del 100 %: esa venta se muestra aparte y no entra en la ganancia. Un costo de más de 3 veces el precio o de menos del 3 % es «para revisar» y tampoco entra.
 - Las devoluciones se muestran por empresa y no se reparten por artículo. No se restan gastos fijos.
-- **Sucursal de internet** (`lib/ganancia.ts`): por unidad entregada, precio − costo con IVA − todo lo que cobró la wallet en entregados **y devueltos** − pauta de los pedidos terminados. Precio para no perder = la suma de esos tres. Usa pedidos de hace 30 a 90 días, porque los nuevos aún se pueden devolver. Con menos de 30 terminados no es firme.
+- **Sucursal de internet** (`lib/ganancia.ts`): por unidad entregada, precio − costo con IVA − todo lo que cobró la wallet en entregados **y devueltos** − pauta de los pedidos terminados. Precio para no perder = la suma de esos tres. Usa los dos últimos meses completos con 28 días o más de cerrados (`ganancia_internet_real`), porque los nuevos aún se pueden devolver. Con menos de 30 terminados no es firme. **Porcentaje real** = lo que queda ÷ precio; «de cada $100» parte el precio en producto, flete de ida y cobros, pauta, devoluciones y lo que queda.
+- **Siempre lista** (`ganancia_guardada`): las dos cuentas se guardan cada hora y la pantalla solo las lee; si aún no están, las calcula al abrir.
+- Las 9 reglas fijas que confirmó el dueño están escritas en la pantalla (`components/reglas-ganancia.tsx`).
 
 ## 9. Panel de operación
 
