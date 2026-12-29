@@ -1125,6 +1125,20 @@ describe('migraciones de Supabase', () => {
     const tgCadena = (cta: string) => db.query<{ d: any }>(`select public.tg_cadena_internet('${cta}', (now() at time zone 'America/Bogota')::date) d`).then((r) => r.rows[0]!.d);
     expect(await tgCadena('WEB_CO')).toMatchObject({ sin_cerrar: { sin_confirmar: 0, no_subieron: 0, valor: 0 } });
     expect(await tgCadena('NETA_CO')).toBeNull();
+    // Los consejos de la Consola se cruzan con el gasto de sus anuncios; el dueño manda sobre su estado y nada se borra.
+    const consola = (x: object) => db.query(`select public.consola_guardar($1::jsonb)`, [JSON.stringify([{ clave: 'olla-sin-mensaje', titulo: 'T', hacer: 'H', anuncios: ['111111111'], ...x }])]);
+    await consola({}); await consola({ clave: 'otro-consejo', anuncios: [], resuelto: true });
+    expect((await tgCadena('WEB_CO')).consejos).toMatchObject([{ titulo: 'T', hacer: 'H', anuncios: ['111111111'] }]);
+    const verConsola = (q: string) => como(q, () => db.query<{ d: any }>(`select public.app_consola_ver() d`)).then((r) => r.rows[0]!.d);
+    expect(await verConsola(otro)).toBeNull();
+    await expect(como(otro, () => db.query(`select public.app_consola_marcar('olla-sin-mensaje', 'resuelto')`))).rejects.toThrow(/Solo el dueño/);
+    await como(dueno, () => db.query(`select public.app_consola_marcar('olla-sin-mensaje', 'descartado')`));
+    await consola({ titulo: 'T2' }); // una lectura nueva no revive lo descartado
+    expect((await verConsola(dueno)).find((c: any) => c.clave === 'olla-sin-mensaje')).toMatchObject({ estado: 'descartado', titulo: 'T2' });
+    expect(await verConsola(dueno)).toHaveLength(2);
+    expect((await tgCadena('WEB_CO')).consejos).toEqual([]);
+    expect((await como(dueno, () => db.query(`select * from public.consola_consejos`))).rows).toEqual([]);
+    await expect(como(dueno, () => db.query(`select public.consola_guardar('[]')`))).rejects.toThrow(/permission denied/);
     expect((await como(dueno, () => db.query(`select * from public.lucid_sin_cerrar`))).rows).toEqual([]);
     await expect(como(dueno, () => db.query(`select public.tg_cadena_internet('WEB_CO', '2026-09-30')`))).rejects.toThrow(/permission denied/);
     expect(await pantalla(otro)).toBeNull();

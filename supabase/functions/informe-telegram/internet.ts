@@ -21,7 +21,8 @@ export type Anuncios = {
 };
 export type Cadena = {
   resumen: { pedidos: number; con_anuncio: number; entregados: number; devueltos: number; pauta: number | null; chats: number | null };
-  anuncios: { anuncio: string | null; gasto: number | null; chats: number | null; pedidos: number; paso: string; queda: number | null }[];
+  consejos?: { titulo: string; hacer: string; anuncios: string[]; gasto: number | null; chats: number | null; pedidos: number | null }[];
+  anuncios: { anuncio_id?: string; anuncio: string | null; gasto: number | null; chats: number | null; pedidos: number; paso: string; queda: number | null }[];
   sin_cerrar: { sin_confirmar: number; no_subieron: number; valor: number; sin_valor: number };
 };
 // undefined = no se pidió; null = se pidió y no se pudo calcular; false = esa empresa no vende por internet.
@@ -118,8 +119,13 @@ export function cadena(c: Parte<Cadena>, mes: string, { plata, num, corto }: For
   if (n) x.push(`⏳ <b>Por rescatar: ${num(n)} ${n === 1 ? 'pedido' : 'pedidos'}${s.valor ? ` por ${plata(s.valor)}` : ''}</b>${s.sin_valor && s.valor ? ` (${num(s.sin_valor)} sin valor anotado)` : ''}`,
     `${[s.sin_confirmar ? `${num(s.sin_confirmar)} sin confirmar` : '', s.no_subieron ? `${num(s.no_subieron)} que no subieron` : ''].filter(Boolean).join(' y ')}. Están en el panel, en Ventas por internet, La cadena`);
   const pierde = (a: Cadena['anuncios'][number]) => -(a.queda ?? -(a.gasto ?? 0));
-  const malos = c.anuncios.filter((a) => pierde(a) > 0).sort((a, b) => pierde(b) - pierde(a)).slice(0, 4);
+  // Si la Consola ya dijo por qué no vende un anuncio, sale una sola vez, con la causa.
+  const consejos = c.consejos ?? [], explicados = new Set(consejos.flatMap((k) => k.anuncios));
+  const malos = c.anuncios.filter((a) => pierde(a) > 0 && !explicados.has(a.anuncio_id ?? '')).sort((a, b) => pierde(b) - pierde(a)).slice(0, 4);
   if (malos.length) x.push('Donde más se va la plata:', ...malos.map((a) => `• ${corto(a.anuncio ?? 'Sin nombre')}: gastó ${plata(a.gasto ?? 0)}, ${num(a.pedidos)} ${a.pedidos === 1 ? 'pedido' : 'pedidos'}. ${(PASOS[a.paso] ?? '').replace(/^./, (l) => l.toUpperCase())}`));
+  if (consejos.length) x.push('🛠️ <b>Qué cambiar, según la Consola de Lucid Sales:</b>', ...consejos.slice(0, 4).map((k) =>
+    `• ${corto(k.titulo, 120)}${k.gasto ? `. Sus anuncios llevan ${plata(k.gasto)}${k.chats == null ? '' : `, ${num(k.chats)} chats`} y ${num(k.pedidos ?? 0)} ${k.pedidos === 1 ? 'pedido' : 'pedidos'}` : ''}. ${corto(k.hacer, 160)}`),
+    ...(consejos.length > 4 ? [`Y ${num(consejos.length - 4)} más en el panel, en Ventas por internet, Qué cambiar`] : []));
   return [x.join('\n')];
 }
 

@@ -11,7 +11,7 @@ export type Paso = "no_vende" | "esperar" | "falta_pauta" | "falta_costo" | "gan
 export type SinCerrar = { contacto_id: string; motivo: "sin_confirmar" | "telefono" | "ciudad" | "faltan_datos" | "por_subir" | "otro"; producto: string | null; valor: number | null; dia: string; anuncio_id: string | null };
 
 // El color y las dos frases salen del paso que calcula la base (paso_internet).
-const PASOS: Record<Paso, [Semaforo, string, string]> = {
+export const PASOS: Record<Paso, [Semaforo, string, string]> = {
   no_vende: ["rojo", "Gastó y no vendió", "Páusalo y pasa esa plata al que sí vende"],
   pauta_cara: ["rojo", "La pauta cuesta más de lo que deja", "Páusalo o cambia el video, y revisa cómo cierra el chat"],
   devoluciones: ["rojo", "Se va en devoluciones", "Confirma cada pedido antes de despachar y revisa las ciudades"],
