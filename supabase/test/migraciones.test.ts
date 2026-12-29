@@ -1310,6 +1310,15 @@ describe('migraciones de Supabase', () => {
     expect((await db.query(`select cuenta, recurso, hasta_utc = '2026-10-18Z' as hasta from public.effi_sync_jobs where cuenta like 'HIS%' and estado = 'pendiente' order by id`)).rows)
       .toEqual(['guias', 'wallet', 'hist'].map((recurso) => ({ cuenta: 'HIS_CO', recurso, hasta: true })));
   });
+  it('el combo toma el costo del artículo de compra con el mismo nombre y referencia, nunca el de otra', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('COMBO_CO', 'Combos', 'tienda', 'CO', 'COP', 61);
+      insert into public.inv_articulos (cuenta, id, descripcion, compras, costo_ultimo, costo_manual, iva) values
+        ('COMBO_CO', 1, 'JARRA AZUL 2EN1 RF100', true, 100, 0, 19), ('COMBO_CO', 2, 'JARRA AZUL 2EN1 RF 100', false, 0, 7, 19),
+        ('COMBO_CO', 3, 'JARRA ROJA 2EN1 RF 101', false, 0, 7, 19),
+        ('COMBO_CO', 4, 'PLATO-HONDO', true, 10, 0, 5), ('COMBO_CO', 5, 'PLATO/HONDO', true, 20, 0, 5), ('COMBO_CO', 6, 'PLATO HONDO', false, 0, 0, 5)`);
+    expect((await db.query(`select producto p, costo::int c from public.costos_internet('COMBO_CO') order by costo, replace(producto, ' ', '') desc, length(producto) desc`)).rows)
+      .toEqual([{ p: 'PLATO-HONDO', c: 11 }, { p: 'PLATO/HONDO', c: 21 }, { p: 'JARRA AZUL 2EN1 RF 100', c: 119 }, { p: 'JARRA AZUL 2EN1 RF100', c: 119 }]);
+  });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const emp = '00000000-0000-0000-0000-0000000000e5';
