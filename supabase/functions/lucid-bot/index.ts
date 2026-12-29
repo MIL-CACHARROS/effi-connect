@@ -4,7 +4,7 @@
 //
 // A Lucid Bot únicamente le hace GET (ver mcp.ts); en el panel solo guarda las cifras de Lucid Sales y los consejos de su Consola. Sin la clave correcta responde 401 a todo.
 // Ni la clave ni la API key de Lucid Bot se escriben en los registros.
-import { atender, type Consola, type Leer, type LeerPauta, type LucidSales } from './mcp.ts';
+import { atender, type Consola, type Leer, type LeerGanancia, type LeerPauta, type LucidSales } from './mcp.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -49,6 +49,7 @@ async function rpc(fn: string, body: unknown) {
   return t ? JSON.parse(t) : null;
 }
 const pauta: LeerPauta = (desde, hasta) => rpc('pauta_para_conector', { p_desde: desde, p_hasta: hasta });
+const ganancia: LeerGanancia = (mes) => rpc('ganancia_para_conector', { p_mes: `${mes}-01` });
 const sales: LucidSales = {
   ver: () => rpc('lucid_sales_ver', {}),
   guardar: async (mes, datos) => { await rpc('lucid_sales_guardar', { p_mes: mes, p_datos: datos }); },
@@ -70,7 +71,7 @@ Deno.serve(async (req) => {
     try { mensaje = JSON.parse(cuerpo); } catch {
       return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON no válido' } });
     }
-    const r = await atender(mensaje, key ? lector(key) : null, pauta, sales, consola);
+    const r = await atender(mensaje, key ? lector(key) : null, pauta, sales, consola, ganancia);
     return r ? json(200, r) : new Response(null, { status: 202 });
   } catch (e) {
     console.error('lucid-bot', e instanceof Error ? e.message : 'error');

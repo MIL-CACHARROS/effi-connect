@@ -107,6 +107,13 @@ Effi es la verdad. Todo va con IVA incluido (venta, compra y costo): no se resta
 - **Pauta de la tienda física** (`pauta_tienda_campanas`): las campañas que el dueño marca no se restan a internet; salen aparte (`pauta_tienda`). El PyG de la empresa sí cuenta toda la pauta.
 - **No cuadran:** entregado sin dinero (5 días), dinero o factura con otro valor (más de $1.000), guía sin factura, factura anulada, devuelto sin nota crédito (7 días), entregado con nota crédito, entregado con la factura sin cobrar (15 días) y pedidos de Lucid cuya guía no está en Effi. De un documento solo se opina cuando su copia está completa para esa fecha.
 
+## 8c. Ganancia por artículo (`ganancia_articulos`, pantalla `/ganancia`)
+
+- **Sucursales físicas**: precio que pagó el cliente con IVA − costo de Effi con el IVA del artículo (último, promedio o manual: el primero mayor que cero). El porcentaje es sobre el precio de venta. Solo este mes y el anterior.
+- Sin costo no es ganancia del 100 %: esa venta se muestra aparte y no entra en la ganancia. Un costo de más de 3 veces el precio o de menos del 3 % es «para revisar» y tampoco entra.
+- Las devoluciones se muestran por empresa y no se reparten por artículo. No se restan gastos fijos.
+- **Sucursal de internet** (`lib/ganancia.ts`): por unidad entregada, precio − costo con IVA − todo lo que cobró la wallet en entregados **y devueltos** − pauta de los pedidos terminados. Precio para no perder = la suma de esos tres. Usa pedidos de hace 30 a 90 días, porque los nuevos aún se pueden devolver. Con menos de 30 terminados no es firme.
+
 ## 9. Panel de operación
 
 Pantalla `/operacion` (módulo Datos). Reúne en un solo lugar lo que ya calcula el panel y agrega dos cálculos (`operacion_panel`):
