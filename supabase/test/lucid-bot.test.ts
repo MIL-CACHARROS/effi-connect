@@ -10,7 +10,7 @@ describe('conector de Lucid Bot', () => {
     expect((await pedir('initialize', { protocolVersion: '2025-06-18' })).result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'lucid-bot' } });
     expect((await pedir('initialize', { protocolVersion: 'otra' })).result.protocolVersion).toBe('2025-11-25');
     const { tools } = (await pedir('tools/list')).result;
-    expect(tools).toHaveLength(HERRAMIENTAS.length + 5);
+    expect(tools).toHaveLength(HERRAMIENTAS.length + 6);
     for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: !t.name.startsWith('guardar_'), destructiveHint: t.name.startsWith('guardar_') });
     expect(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, null)).toBeNull();
     expect((await atender([], null))!.error.code).toBe(-32600);
@@ -47,6 +47,11 @@ describe('conector de Lucid Bot', () => {
     const mal = (await ver({ desde: '2026-10-01', hasta: '2026-10-02' }, async () => { throw new Error('secreto'); })).result;
     expect(mal.isError).toBe(true);
     expect(mal.content[0].text).not.toContain('secreto');
+  });
+  it('da la ganancia por artículo de un mes', async () => {
+    const ver = async (args: unknown) => ((await atender({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ganancia_por_articulo', arguments: args } }, null, null, null, null, async (mes) => ({ mes }))) as any).result;
+    expect(JSON.parse((await ver({ mes: '2026-12' })).content[0].text)).toEqual({ mes: '2026-12' });
+    for (const mes of ['2026-13', 'diciembre', undefined]) expect((await ver({ mes })).isError).toBe(true);
   });
   it('guarda Lucid Sales solo si las cifras cuadran', async () => {
     const guardado: any[] = [];

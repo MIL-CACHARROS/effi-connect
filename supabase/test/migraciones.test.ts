@@ -1492,6 +1492,40 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.asis_borrar_meta($1)`, [id]));
     expect((await resumen(emp)).metas).toEqual([]);
   });
+  it('ganancia por artículo: precio con IVA menos costo con IVA, sin contar lo que no tiene costo', async () => {
+    const dueno = '00000000-0000-0000-0000-000000000001', emp = '00000000-0000-0000-0000-0000000000a7';
+    await db.query("insert into auth.users (id, email) values ($1, 'dueno@example.com'), ($2, 'ganancia@example.com') on conflict (id) do nothing", [dueno, emp]);
+    await db.exec(`
+      insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('GART_CO', 'Ganancia de prueba', 'tienda', 'CO', 'COP', 31) on conflict (slug) do nothing;
+      update public.app_usuarios set rol = 'empleado', activo = true where user_id = '${emp}';
+      insert into public.app_permisos (user_id, cuenta, modulos) values ('${emp}', 'GART_CO', array['inventario', 'asistente']) on conflict do nothing;
+      insert into public.asis_indicadores (cuenta, bloque, desde, hasta, datos) values ('GART_CO', 'ventas', '2026-12-01', '2026-12-18',
+        '{"kpis":{"devoluciones":500},"sucursal":{"ids":[1,5],"categorias":["Principal","PAGINA INTERNET"],"valores":[70,30]}}');
+      insert into public.inv_articulos (cuenta, id, descripcion, costo_ultimo, costo_manual, iva) values
+        ('GART_CO', 1, 'Vaso', 24285.71, 1, 19), ('GART_CO', 2, 'Libro', 0, 10000, 5), ('GART_CO', 3, 'GENERICO', 0, 0, 19), ('GART_CO', 4, 'Caja', 100000, null, 19);
+    `);
+    const dia = (d: string, f: [number, number, number, number][], imp: number) => db.query(`select public.asis_guardar_dia('GART_CO', $1::date, $2::jsonb, $3::jsonb)`,
+      [d, JSON.stringify(f.map(([sucursal, articulo, unidades, total]) => ({ sucursal, articulo, unidades, total }))), JSON.stringify([{ sucursal: 1, impuestos: imp }, { sucursal: 5, impuestos: 0 }])]);
+    // 65.500 con IVA = 55.042,02 sin IVA, la ficha con la que se confirmó la regla. El libro se vende a 9.450 y cuesta 10.500.
+    const neto: [number, number, number, number][] = [[1, 1, 2, 110084.04], [1, 2, 1, 9000], [1, 3, 5, 1000], [1, 4, 1, 1000], [5, 1, 1, 92000]];
+    await dia('2026-12-02', neto, 110084.04 * 0.19 + 9000 * 0.05 + 2000 * 0.19);
+    await dia('2026-11-30', [[1, 1, 1, 55042.02]], 55042.02 * 0.19);
+    const ver = async (quien: string, mes = '2026-12-01') => (await como(quien, () => db.query<{ r: any }>(`select public.app_ganancia_articulos('GART_CO', $1) r`, [mes]))).rows[0]!.r;
+    expect(await ver(emp)).toBeNull();
+    const r = await ver(dueno);
+    expect([r.dias, r.devoluciones]).toEqual([1, 500]);
+    expect(r.conteos).toEqual({ gana: 1, pierde: 1, sin_costo: 1, dudoso: 1 });
+    expect(r.sucursales).toEqual([
+      { sucursal: 1, nombre: 'Principal', internet: false, venta: 142830, venta_con_costo: 140450, costo: 68300, ganancia: 72150, venta_sin_costo: 1190, venta_dudosa: 1190, perdida: 1050 },
+      { sucursal: 5, nombre: 'PAGINA INTERNET', internet: true, venta: 92000, venta_con_costo: 0, costo: null, ganancia: null, venta_sin_costo: 0, venta_dudosa: 0, perdida: 0 },
+    ]);
+    expect(r.articulos.map((a: any) => [a.estado, a.id, a.precio, a.costo_unidad, a.ganancia])).toEqual([
+      ['dudoso', 4, 1190, 119000, -117810], ['pierde', 2, 9450, 10500, -1050], ['sin_costo', 3, 238, null, null]]);
+    const nov = await ver(dueno, '2026-11-15');
+    expect([nov.devoluciones, nov.sucursales[0].ganancia]).toEqual([null, 36600]);
+    await expect(como(dueno, () => db.query(`select public.ganancia_articulos('GART_CO', '2026-12-01')`))).rejects.toThrow(/permission denied/);
+    expect((await db.query<{ r: any[] }>(`select public.ganancia_para_conector('2026-12-01') r`)).rows[0]!.r.map((x) => x.cuenta)).toContain('GART_CO');
+  });
   it('informe por Telegram: solo el dueño lo configura, la clave no se devuelve y no se envía dos veces', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const otro = '00000000-0000-0000-0000-000000000002';
