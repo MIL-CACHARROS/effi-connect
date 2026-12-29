@@ -214,20 +214,35 @@ async function ventas(effi: Effi, cuenta: string) {
   const hasta = new Date(ahora).toISOString().slice(0, 10);
   for (const dias of [30, 90]) {
     const desde = new Date(ahora - dias * 864e5).toISOString().slice(0, 10);
-    const por = new Map<number, { unidades: number; total: number }>();
+    const por = new Map<number, { unidades: number; total: number; sin_iva: number }>();
     for (const [recurso, extra, nombre] of [['remision_v', { est_remision_v: 1 }, 'remisiones'], ['factura_v', {}, 'facturas']] as const) {
-      const { status, j } = await effi.get(recurso, { ...extra, desde, hasta, agrupar_por: 'articulo', limite: 1000 });
-      if (status === 401 || status === 403) return { ok: false, mensaje: `La API key no tiene permiso para consultar ${nombre} de venta.` };
-      if (j?.ok !== true) return { ok: false, mensaje: `Effi no entregó las ventas: ${mensajeEffi({ status, j })}` };
-      for (const f of lista(j.data)) {
-        const id = entero(f.clave);
-        if (id == null) continue;
-        const e = por.get(id) ?? { unidades: 0, total: 0 };
-        e.unidades += num(f.unidades); e.total += num(f.total);
-        por.set(id, e);
-      }
+      const pedir = async (agrupar_por: string, mas: Record<string, number> = {}) => {
+        const { status, j } = await effi.get(recurso, { ...extra, ...mas, desde, hasta, agrupar_por, limite: 1000 });
+        if (status === 401 || status === 403) throw new Error(`La API key no tiene permiso para consultar ${nombre} de venta.`);
+        if (j?.ok !== true) throw new Error(`Effi no entregó las ventas: ${mensajeEffi({ status, j })}`);
+        return lista(j.data);
+      };
+      const sumar = (filas: Json[], campo: 'total' | 'sin_iva') => {
+        for (const f of filas) {
+          const id = entero(f.clave);
+          if (id == null) continue;
+          const e = por.get(id) ?? { unidades: 0, total: 0, sin_iva: 0 };
+          if (campo === 'total') e.unidades += num(f.unidades);
+          e[campo] += num(f.total);
+          por.set(id, e);
+        }
+      };
+      try {
+        sumar(await pedir('articulo'), 'total');
+        // Effi da estos totales sin impuestos y la base les suma el IVA, menos a lo que vendió una sucursal que factura sin
+        // impuestos (la página web): ese precio ya es el del cliente.
+        for (const s of await pedir('sucursal')) {
+          const sucursal = entero(s.clave);
+          if (sucursal != null && num(s.total) > 0 && !(num(s.impuestos) > 0)) sumar(await pedir('articulo', { sucursal }), 'sin_iva');
+        }
+      } catch (e) { return { ok: false, mensaje: (e as Error).message }; }
     }
-    await rpc('inv_guardar_ventas', { p_cuenta: cuenta, p_dias: dias, p_filas: [...por].map(([articulo, v]) => ({ articulo, ...v })) });
+    await rpc('inv_guardar_ventas', { p_cuenta: cuenta, p_dias: dias, p_filas: [...por].map(([articulo, v]) => ({ articulo, ...v, sin_iva: Math.min(v.sin_iva, v.total) })) });
   }
   return { ok: true };
 }

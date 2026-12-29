@@ -172,11 +172,13 @@ async function tramo(effi: Effi, recurso: string, extra: Record<string, string |
   return [...await tramo(effi, recurso, extra, dia, a, m), ...await tramo(effi, recurso, extra, dia, m, b)];
 }
 
+// Facturas + remisiones sin facturar: lo facturado desde una remisión cuenta una sola vez (igual que Inventario).
+const DOCUMENTOS: [string, Record<string, number>][] = [['factura_v', { vigente: 1 }], ['remision_v', { vigente: 1, est_remision_v: 1 }]];
+
 async function contarDia(effi: Effi, cuenta: string, dia: string, sucursales: number[]) {
-  const filas: D[] = [];
+  const filas: D[] = [], impuestos: D[] = [];
   for (const sucursal of sucursales) {
-    // Facturas + remisiones sin facturar: lo facturado desde una remisión cuenta una sola vez (igual que Inventario).
-    for (const [recurso, extra] of [['factura_v', { vigente: 1 }], ['remision_v', { vigente: 1, est_remision_v: 1 }]] as const) {
+    for (const [recurso, extra] of DOCUMENTOS) {
       for (const f of await tramo(effi, recurso, { ...extra, sucursal }, dia, 0, 24 * 60)) {
         const articulo = Number(f.clave);
         if (!Number.isFinite(articulo) || articulo <= 0) continue;
@@ -184,7 +186,12 @@ async function contarDia(effi: Effi, cuenta: string, dia: string, sucursales: nu
       }
     }
   }
-  return rpc('asis_guardar_dia', { p_cuenta: cuenta, p_dia: dia, p_filas: filas });
+  // Effi da la venta por artículo sin impuestos: con los impuestos de cada sucursal la base la deja con IVA, igual a lo facturado.
+  for (const [recurso, extra] of DOCUMENTOS) {
+    for (const s of await effi.resumen(recurso, { ...extra, desde: `${dia} 00:00:00`, hasta: `${dia} 23:59:59`, agrupar_por: 'sucursal', limite: LIMITE }))
+      impuestos.push({ sucursal: Number(s.clave), impuestos: Number(s.impuestos ?? 0) });
+  }
+  return rpc('asis_guardar_dia', { p_cuenta: cuenta, p_dia: dia, p_filas: filas, p_impuestos: impuestos });
 }
 
 async function contarArticulos(cuenta: { slug: string; tz_offset_min: number }, key: string) {
@@ -193,7 +200,7 @@ async function contarArticulos(cuenta: { slug: string; tz_offset_min: number }, 
   const [v] = await sb(`asis_indicadores?cuenta=eq.${cuenta.slug}&bloque=eq.ventas&select=datos`);
   const sucursales: number[] = (v?.datos?.sucursal?.ids ?? []).map(Number).filter((x: number) => x > 0);
   if (!sucursales.length) return { dias: 0, nota: 'sin sucursales con ventas todavía' };
-  const hechos = new Map<string, number>((await sb(`asis_dias?cuenta=eq.${cuenta.slug}&dia=gte.${inicioMes}&select=dia,cargado_en`))
+  const hechos = new Map<string, number>((await sb(`asis_dias?cuenta=eq.${cuenta.slug}&dia=gte.${inicioMes}&con_iva=is.true&select=dia,cargado_en`))
     .map((x: D) => [x.dia, Date.parse(x.cargado_en)]));
   // Hoy siempre; ayer si no se contó después de que terminó; los demás días del mes que falten.
   const finAyerUtc = Date.parse(`${hoy}T00:00:00Z`) - cuenta.tz_offset_min * 60_000;
