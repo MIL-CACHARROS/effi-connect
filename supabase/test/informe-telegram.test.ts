@@ -118,6 +118,13 @@ describe('informe de Telegram', () => {
     expect(t).toContain('La cadena de internet en diciembre</b>\n📢 Pauta: $ 300.000\n💬 Chats: 320\n📦 Pedidos: 20 (16 de anuncios, uno por cada 20 chats)\n✅ Entregados: 9 · ↩️ devueltos: 3 · 🚚 en camino: 8');
     expect(t).toContain('Por rescatar: 7 pedidos por $ 700.000</b> (1 sin valor anotado)\n5 sin confirmar y 2 que no subieron.');
     expect(t).toContain('• Olla &lt;2&gt;: gastó $ 60.000, 0 pedidos. Gastó y no vendió\n• Vaso: gastó $ 90.000, 1 pedido. La pauta cuesta más de lo que deja');
+    // Lo que la Consola ya explicó sale una sola vez, con la causa.
+    const consejo = (x: any = {}) => ({ titulo: 'La olla no tiene mensaje', hacer: 'Ponerle <mensaje>', anuncios: ['7'], gasto: 60_000, chats: 40, pedidos: 0, ...x });
+    const conConsola = con({ ...cadena, anuncios: [{ ...cadena.anuncios[0], anuncio_id: '7' }, cadena.anuncios[1]], consejos: [consejo(), consejo({ titulo: 'Otro', gasto: null, chats: null, pedidos: null })] });
+    expect(conConsola).toContain('• La olla no tiene mensaje. Sus anuncios llevan $ 60.000, 40 chats y 0 pedidos. Ponerle &lt;mensaje&gt;\n• Otro. Ponerle');
+    expect(conConsola).not.toContain('• Olla');
+    expect(conConsola).toContain('• Vaso: gastó');
+    expect(t).not.toContain('Consola');
     expect(con(null)).toContain('no alcanzó a calcularlo');
     expect(con(cadena, ['ventas'])).not.toContain('cadena');
     expect(con(false)).not.toContain('cadena');
