@@ -204,7 +204,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
           )}
 
           {pestana === "rapidos" && (
-            <Tabla cabeza={["Producto", "Categoría", "Unidades 30 d", "Ventas 30 d", "Stock", "Le alcanza (días)"]}>
+            <Tabla cabeza={["Producto", "Categoría", "Unidades 30 d", "Ventas 30 d con IVA", "Stock", "Le alcanza (días)"]}>
               {t.rapidos.filter(pasa).map((a) => (
                 <tr key={a.id} className="border-t border-line">
                   <td className="p-2">{a.descripcion}</td><td className="p-2 text-xs text-muted">{a.categoria ?? "—"}</td>
