@@ -16,6 +16,9 @@ const AVISOS = [
   { id: "ventas", nombre: "Ventas bajitas" }, { id: "envios", nombre: "Envíos por atender" },
   { id: "agotado", nombre: "Agotados que se venden mucho" }, { id: "informe", nombre: "El informe no salió" },
   { id: "pagos", nombre: "Pagos que se vencen" }, { id: "cartera", nombre: "Cartera vencida" }, { id: "cajas", nombre: "Cajas sin cerrar" },
+  // Las mismas del informe diario, con los mismos nombres.
+  { id: "pauta", nombre: "Pauta, ventas y envíos" }, { id: "anuncios", nombre: "Anuncios" }, { id: "ganancia", nombre: "Ganancia por producto" },
+  { id: "devoluciones", nombre: "Devoluciones" }, { id: "wallet", nombre: "Wallet y lo que no cuadra" },
 ];
 // Al marcar a alguien nuevo empiezan solo los avisos sin plata; los que traen cifras los marca el dueño.
 const INICIALES = ["envios", "agotado", "informe"];
@@ -67,7 +70,7 @@ export function LlamadasTelegram() {
           </div>
           <div className="space-y-2">
             <p className="font-medium">2. A quién se llama</p>
-            <p className="text-xs text-muted">Marca a quién se llama y de qué se le avisa. El usuario de cada una está en Telegram → Ajustes y empieza por @. También le llega por escrito el detalle de lo que tenga marcado; «Ventas bajitas», «Pagos que se vencen» y «Cartera vencida» traen cifras. Máximo 15 personas.</p>
+            <p className="text-xs text-muted">Marca a quién se llama y de qué se le avisa. El usuario de cada una está en Telegram → Ajustes y empieza por @. También le llega por escrito el detalle de lo que tenga marcado; «Ventas bajitas», «Pagos que se vencen», «Cartera vencida» y todo lo de internet, desde «Pauta, ventas y envíos», traen cifras. Máximo 15 personas.</p>
             {!estado.personas.length && <p className="text-xs text-amber">Todavía no hay nadie. Que cada persona abra el bot del informe y toque Iniciar; después pulsa «Buscar» aquí arriba y recarga la página.</p>}
             {estado.personas.map((p) => (
               <Fila key={`${p.id}${p.usuario}`} persona={p} espera={espera} llamando={ocupado === p.id} onProbar={() => probar(p)}
@@ -87,6 +90,17 @@ export function LlamadasTelegram() {
             <p className="text-xs text-muted">Si no timbra, esa persona debe revisar en Telegram → Ajustes → Privacidad → Llamadas que CallMeBot la pueda llamar.</p>
           </div>
           <p className="text-xs text-muted"><b>Llama si:</b> el informe no salió, hay muchos envíos por atender, se agotó algo que se vende mucho o, después de las 5 p. m., las ventas van a menos del 40% del mismo día de la semana pasada. Para contabilidad: si esta semana se vencen pagos a proveedores o hay clientes que deben hace más de 90 días (una vez por semana), y si hay cajas abiertas hace más de un día (una vez al día). Los timbres salen de a uno: con varias personas pueden tardar unos minutos.</p>
+          <div className="text-xs text-muted">
+            <p><b>De ventas por internet llama si:</b></p>
+            <ul className="list-disc pl-4">
+              <li><b>Pauta, ventas y envíos:</b> a este ritmo no se llega a la meta del mes, ni contando los pedidos en camino (desde el día 7), o la pauta se pasa de lo presupuestado.</li>
+              <li><b>Anuncios:</b> hay un anuncio prendido con nota «Apagar».</li>
+              <li><b>Ganancia por producto:</b> un producto da pérdida, con al menos 5 pedidos terminados y dos de cada tres ya cerrados.</li>
+              <li><b>Devoluciones:</b> devuelven 25% o más de los pedidos terminados, o 30% o más de un producto.</li>
+              <li><b>Wallet y lo que no cuadra:</b> hay pedidos de este mes o el pasado que no cuadran.</li>
+            </ul>
+            <p>Se revisa en la mañana, todo va en una sola llamada y lo mismo no se repite antes de una semana. Hasta el 15, los productos y las devoluciones son los del mes pasado.</p>
+          </div>
           {estado.ultimas.length > 0 && (
             <ul className="space-y-1 text-xs">
               {estado.ultimas.map((u) => <li key={u.cuando} className={`break-words ${u.ok ? "text-green" : u.mensaje?.startsWith("En fila") ? "text-muted" : "text-red"}`}>{new Date(u.cuando).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" })}{u.prueba ? " (prueba)" : ""}: {u.ok ? "pedido recibido" : ""}{u.mensaje && <span className={u.ok ? "text-muted" : ""}>{u.ok ? ". Respuesta: " : ""}{u.mensaje}</span>}</li>)}
