@@ -2,6 +2,7 @@ import { createClient, exigirSocio } from "@/lib/supabase/server";
 import { hoyBogota } from "@/lib/filtros";
 import { GananciaArticulos, type DatosGanancia } from "@/components/ganancia-articulos";
 import { PrecioInternet } from "@/components/precio-internet";
+import { ReglasGanancia } from "@/components/reglas-ganancia";
 import { cuentaProducto, type ProductoInternet } from "@/lib/ganancia";
 import { Vacio } from "@/components/ui";
 
@@ -16,25 +17,24 @@ export default async function GananciaPage({ searchParams }: PageProps<"/gananci
     .map((c) => ({ slug: c.slug as string, nombre: (c.nombre as string) || (c.slug as string) }));
   const cuenta = cuentas.find((c) => c.slug === sp.cuenta)?.slug ?? cuentas[0]?.slug;
   const mes = sp.mes === anterior ? anterior : esteMes;
-  // Pedidos de hace 30 a 90 días: los más nuevos todavía no han tenido tiempo de devolverse y se verían mejor de lo que son.
-  const desde = restar(hoy, 90), hasta = restar(hoy, 30);
   const [fisicas, internet] = await Promise.all([
     cuenta ? sb.rpc("app_ganancia_articulos", { p_cuenta: cuenta, p_mes: mes }) : null,
-    u.rol === "owner" ? sb.rpc("app_ventas_internet", { p_desde: desde, p_hasta: hasta }) : null,
+    u.rol === "owner" ? sb.rpc("app_ganancia_internet") : null,
   ]);
-  const productos = ((internet?.data as { productos?: ProductoInternet[] } | null)?.productos ?? []).map(cuentaProducto).filter((x) => x !== null);
+  const web = internet?.data as { desde: string; hasta: string; calculado_en?: string; productos: ProductoInternet[] } | null | undefined;
   return (
     <>
       <header className="pt-8 mb-5">
         <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight">💵 Ganancia por artículo</h1>
-        <p className="text-sm text-muted mt-1.5 max-w-[80ch]">Lo que pagó el cliente con IVA, menos el costo de Effi con IVA. En la página web también se restan el flete, las devoluciones y la pauta. No incluye arriendo, nómina ni comisiones.</p>
+        <p className="text-sm text-muted mt-1.5 max-w-[80ch]">Lo que pagó el cliente con IVA, menos el costo de Effi con IVA. En la página web también se restan el flete, las devoluciones y la pauta. No incluye arriendo, nómina ni comisiones. <a href="#reglas" className="font-medium text-blue underline underline-offset-2">Ver las 9 reglas fijas</a></p>
       </header>
-      {fisicas?.error && <p className="card mb-4 border-l-4 border-l-red p-3 text-sm">{fisicas.error.message}</p>}
+      {internet && (internet.error || !web
+        ? <p className="card mb-4 border-l-4 border-l-amber p-3 text-sm">La parte de la página web no respondió a tiempo. Recarga la página en un momento.</p>
+        : <PrecioInternet productos={web.productos.map(cuentaProducto).filter((x) => x !== null)} desde={web.desde} hasta={web.hasta} calculado={web.calculado_en} />)}
+      {fisicas?.error && <p className="card mb-4 border-l-4 border-l-red p-3 text-sm">Las tiendas físicas no respondieron a tiempo. Recarga la página en un momento.</p>}
       {fisicas?.data ? <GananciaArticulos key={`${cuenta}${mes}`} datos={fisicas.data as DatosGanancia} cuentas={cuentas} cuenta={cuenta!} mes={mes} meses={[esteMes, anterior]} />
         : !fisicas?.error && <Vacio>No hay ninguna empresa para mostrar.</Vacio>}
-      {internet && (internet.error
-        ? <p className="card mt-4 border-l-4 border-l-amber p-3 text-sm">La parte de internet no respondió a tiempo. Recarga la página en un momento.</p>
-        : <PrecioInternet productos={productos} desde={desde} hasta={hasta} />)}
+      <ReglasGanancia />
     </>
   );
 }
