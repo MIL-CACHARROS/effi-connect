@@ -1093,6 +1093,8 @@ describe('migraciones de Supabase', () => {
     expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ chats: 9, cobros_cerrados: 28000, paso: 'esperar' });
     const paso = async (...a: (number | boolean | null)[]) => (await db.query<{ p: string }>(`select public.paso_internet($1, $2, $3, $4, $5, $6, $7, $8) p`, a)).rows[0]!.p;
     expect(await paso(60000, 0, 0, 0, 0, 0, 0, false)).toBe('no_vende');
+    expect(await paso(500000, 4, 0, 1, 0, 20000, 0, false)).toBe('pauta_cara'); // casi todo en camino, pero cada pedido ya costó 125.000
+    expect(await paso(100000, 4, 0, 1, 0, 20000, 0, false)).toBe('esperar');
     expect(await paso(null, 9, 9, 0, 900000, 90000, 450000, false)).toBe('falta_pauta');
     expect(await paso(10000, 9, 9, 0, 900000, 90000, null, true)).toBe('falta_costo');
     expect(await paso(100000, 10, 10, 0, 1000000, 100000, 500000, false)).toBe('gana');
