@@ -18,7 +18,7 @@ type Transp = {
 type Estancada = { cuenta: string; guia: string | null; estado: string | null; transportadora: string | null; destino: string; ultimo_cambio: string; dias: number; valor_recaudo: number | null };
 type Producto = {
   producto: string; guias: number; unidades: number; entregadas: number; devoluciones: number; abiertas: number; efectividad: number | null;
-  recaudo: number; costo: number; flete: number; flete_dev: number; fulfillment: number; utilidad: number;
+  recaudo: number; costo: number; flete: number; flete_dev: number; fulfillment: number; utilidad: number | null; falta_costo?: boolean;
 };
 type PanelOp = {
   calle: { sin_liquidar: number; n_sin_liquidar: number; en_camino: number; n_en_camino: number; total: number } | null;
@@ -77,7 +77,7 @@ export default async function OperacionPage({ searchParams }: PageProps<"/operac
         <Kpi
           etiqueta="Utilidad neta"
           valor={u ? d(u.utilidad_neta) : "—"}
-          nota={u ? `${d(u.pyg_total)} del wallet, menos publicidad, gastos y devoluciones proyectadas` : "Sin datos del wallet"}
+          nota={u ? `${d(u.pyg_total)} después del costo con IVA y los fletes, menos publicidad, gastos y devoluciones proyectadas${u.sin_costo ? ` · falta el costo de ${entero(u.sin_costo)} pedidos` : ""}` : "Sin datos del wallet"}
         />
         <Kpi
           etiqueta="Guías estancadas"
@@ -96,7 +96,7 @@ export default async function OperacionPage({ searchParams }: PageProps<"/operac
         <Kpi etiqueta="Días al pago" valor={dias(r?.dias_pago)} nota="De la entrega al wallet" />
       </div>
 
-      <Panel titulo="Por producto" detalle="El contenido de cada guía se separa por producto y su dinero se reparte por unidades · Utilidad = recaudo del wallet − costo − fletes − fulfillment" className="mt-3">
+      <Panel titulo="Por producto" detalle="El contenido de cada guía se separa por producto y su dinero se reparte por unidades · Utilidad = recaudo del wallet − costo con IVA − fletes − fulfillment" className="mt-3">
         {errOp ? <Vacio>No se pudo calcular: {errOp.message}</Vacio> : productos.length ? (
           <div className="max-h-[34rem] overflow-y-auto">
             <TablaScroll>
@@ -104,7 +104,7 @@ export default async function OperacionPage({ searchParams }: PageProps<"/operac
                 <tr>
                   <th>Producto</th><th className="text-right">Guías</th><th className="text-right">Unidades</th><th className="text-right">Entregadas</th>
                   <th className="text-right">Devol.</th><th className="text-right">Abiertas</th><th className="text-right">Efectividad</th>
-                  <th className="text-right">Recaudo</th><th className="text-right">Costo</th><th className="text-right">Fletes</th><th className="text-right">Utilidad</th>
+                  <th className="text-right">Recaudo</th><th className="text-right">Costo con IVA</th><th className="text-right">Fletes</th><th className="text-right">Utilidad</th>
                 </tr>
               </thead>
               <tbody>
@@ -118,7 +118,7 @@ export default async function OperacionPage({ searchParams }: PageProps<"/operac
                     <td className="text-right num text-muted">{entero(p.abiertas)}</td>
                     <td className="text-right"><Chip s={semaforoEfectividad(p.efectividad == null ? null : Number(p.efectividad))}>{pct(p.efectividad)}</Chip></td>
                     <td className="text-right num">{d(p.recaudo)}</td>
-                    <td className="text-right num">{d(p.costo)}</td>
+                    <td className="text-right num">{p.falta_costo ? <span className="text-amber">Falta costo</span> : d(p.costo)}</td>
                     <td className="text-right num">{d(Number(p.flete) + Number(p.flete_dev) + Number(p.fulfillment))}</td>
                     <td className={`text-right num font-medium ${Number(p.utilidad) < 0 ? "text-red" : ""}`}>{d(p.utilidad)}</td>
                   </tr>

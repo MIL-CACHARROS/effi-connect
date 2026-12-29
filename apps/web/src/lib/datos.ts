@@ -18,6 +18,7 @@ type Gasto = { total: number; detalle: { mes: string; concepto: string; monto: n
 export type Utilidad = {
   pyg: { plataforma: "Effi"; concepto: string; monto: number; n: number; excluido: boolean }[];
   pyg_total: number;
+  sin_costo?: number; // guías pagadas con algún producto sin costo conocido
   proyeccion: { n: number; total: number; detalle: { plataforma: "Effi"; n: number; flete_dev_prom: number | null; total: number }[] | null };
   publicidad: {
     fuente: "diaria" | "mensual" | null; total: number | null; cop: number | null; dias: number | null;
