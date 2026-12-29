@@ -109,6 +109,19 @@ describe('informe de Telegram', () => {
     expect(t).toContain('Por eso no dan igual');
     expect(meta({ ...m, meta: null, meta_pauta: null }, 'Diciembre', f)[0]).toContain('Todavía no la has escrito');
   });
+  it('la cadena de internet: dónde se pierde y los pedidos por rescatar', () => {
+    const cadena = { resumen: { pedidos: 20, con_anuncio: 16, entregados: 9, devueltos: 3, pauta: 300_000, chats: 320 },
+      anuncios: [{ anuncio: 'Olla <2>', gasto: 60_000, chats: 40, pedidos: 0, paso: 'no_vende', queda: -60_000 }, { anuncio: 'Vaso', gasto: 90_000, chats: 90, pedidos: 1, paso: 'pauta_cara', queda: -10_000 }],
+      sin_cerrar: { sin_confirmar: 5, no_subieron: 2, valor: 700_000, sin_valor: 1 } };
+    const con = (c: any, secciones: any = ['pauta']) => armarMensaje({ ...base(), secciones, internet: { cadena: c } });
+    const t = con(cadena);
+    expect(t).toContain('La cadena de internet en diciembre</b>\n📢 Pauta: $ 300.000\n💬 Chats: 320\n📦 Pedidos: 20 (16 de anuncios, uno por cada 20 chats)\n✅ Entregados: 9 · ↩️ devueltos: 3 · 🚚 en camino: 8');
+    expect(t).toContain('Por rescatar: 7 pedidos por $ 700.000</b> (1 sin valor anotado)\n5 sin confirmar y 2 que no subieron.');
+    expect(t).toContain('• Olla &lt;2&gt;: gastó $ 60.000, 0 pedidos. Gastó y no vendió\n• Vaso: gastó $ 90.000, 1 pedido. La pauta cuesta más de lo que deja');
+    expect(con(null)).toContain('no alcanzó a calcularlo');
+    expect(con(cadena, ['ventas'])).not.toContain('cadena');
+    expect(con(false)).not.toContain('cadena');
+  });
   it('anuncios, ganancia por producto y devoluciones', () => {
     const an = (x: any) => ({ anuncio: 'Olla <2>', campana: 'Camp', activo: true, nota: 'subir', motivo: 'gana_bien', gasto: 100_000, pedidos: 12, devueltos: 1, gana_pedido: 15_000, ...x });
     const anuncios = { anuncios: [an({}), an({ nota: 'apagar', motivo: 'sin_pedidos', pedidos: 0, gana_pedido: null }), an({ nota: 'dejar', activo: false, anuncio: 'Viejo' }), an({ nota: 'faltan_datos', motivo: 'sin_costo' }), an({ nota: 'faltan_datos', motivo: 'pocos' })] };

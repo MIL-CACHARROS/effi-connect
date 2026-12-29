@@ -4,7 +4,8 @@
 //
 // A Lucid Bot solo le hace GET. Recorre los embudos de pedidos, anota los contactos y revisa hasta 200 por pasada (la
 // primera vez tarda varias pasadas en ponerse al día). Guarda solo guía, anuncio, número en Lucid Sales e id del contacto: ni textos ni direcciones.
-import { esDePedidos, leerPedido, type Pedido } from './leer.ts';
+// De los pedidos sin confirmar o que no subieron guarda además qué pidió y cuánto vale.
+import { esDeCierre, esDePedidos, leerPedido, leerSinCerrar, type Pedido, type SinCerrar } from './leer.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -41,14 +42,22 @@ Deno.serve(async (req) => {
   try {
     const key = await rpc('lucid_llave', {}) as string | null;
     if (!key) return json(200, { ok: true, mensaje: 'Falta la llave de Lucid Bot' });
-    let contactos = 0;
+    let contactos = 0, deCierre = 0, completos = 0;
+    const sinCerrar: SinCerrar[] = [];
     for (const e of lista(await leer(key, '/pipelines?offset=0&limit=100')).filter((x) => esDePedidos(x.name))) {
+      const cierra = esDeCierre(e.name);
+      if (cierra) deCierre++;
       for (let p = 0; p < MAX_PAGINAS; p++) {
         const filas = lista(await leer(key, `/pipelines/${Number(e.id)}/opportunities?offset=${p * PAGINA}&limit=${PAGINA}`));
         if (filas.length) await rpc('lucid_anotar_contactos', { p_filas: filas.map((o) => ({ contacto_id: String(o.contact_id), pedido_en: utc(o.updated_at ?? o.created_at) })) });
         contactos += filas.length;
-        if (filas.length < PAGINA) break;
+        if (cierra) sinCerrar.push(...filas.flatMap((o) => leerSinCerrar(o, utc) ?? []));
+        if (filas.length < PAGINA) { if (cierra) completos++; break; }
       }
+    }
+    // Solo con los embudos completos: así ninguno se da por cerrado sin haberlo visto.
+    if (contactos && deCierre && completos === deCierre) {
+      await rpc('lucid_guardar_sin_cerrar', { p_filas: sinCerrar }).catch((e) => console.error('sin cerrar', String(e).slice(0, 200))); // si falla, las guías siguen
     }
     const cola = await rpc('lucid_por_revisar', { p_max: POR_PASADA }) as string[];
     let revisados = 0, fallas = 0, motivo: string | null = null;
@@ -61,7 +70,7 @@ Deno.serve(async (req) => {
       revisados += bien.length;
       if (fallas > 20) motivo = 'demasiadas fallas';
     }
-    return json(200, { ok: !motivo, contactos, revisados, fallas, motivo });
+    return json(200, { ok: !motivo, contactos, sin_cerrar: sinCerrar.length, revisados, fallas, motivo });
   } catch (e) {
     const m = String(e instanceof Error ? e.message : e).slice(0, 200);
     console.error('pedidos-anuncio', m);

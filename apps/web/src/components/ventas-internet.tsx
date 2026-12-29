@@ -7,20 +7,22 @@ import { createClient } from "@/lib/supabase/client";
 import { diaCorto, dinero, entero, haceCuanto, pct } from "@/lib/formato";
 import { Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
 import { CalificarAnuncios } from "@/components/calificar-anuncios";
+import { CadenaInternet, type Paso, type SinCerrar } from "@/components/cadena-internet";
 import { PedidosGanancia, type DatosPedidos } from "@/components/pedidos-ganancia";
 
-type AnuncioV = { anuncio_id: string; anuncio: string | null; campana: string | null; gasto: number | null; chats: number | null; pedidos: number; entregados: number; devueltos: number; venta: number; queda: number | null; falta_costo: boolean };
-type ProductoV = { producto: string; costo_unidad: number | null; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; cobros: number; costo: number | null; pauta: number; queda: number | null };
+export type AnuncioV = { anuncio_id: string; anuncio: string | null; campana: string | null; gasto: number | null; chats: number | null; pedidos: number; entregados: number; devueltos: number; venta: number; queda: number | null; falta_costo: boolean; cobros?: number; cobros_cerrados?: number; costo?: number; paso?: Paso };
+export type ProductoV = { producto: string; costo_unidad: number | null; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; cobros: number; costo: number | null; pauta: number; queda: number | null; chats?: number; cobros_cerrados?: number; paso?: Paso };
 type Dev = { corte: "mes" | "producto" | "ciudad" | "transportadora"; nombre: string; pedidos: number; entregados: number; devueltos: number; pct: number | null; costo: number };
 export type DatosInternet = {
   cuenta: string;
-  resumen: { pedidos: number; entregados: number; devueltos: number; venta: number; costo_devoluciones: number; con_anuncio: number; sin_anuncio: number; fuera_de_lucid: number; pauta: number | null; pauta_sin_pedidos: number; pauta_tienda?: { campana: string; gasto: number }[] };
-  anuncios: AnuncioV[]; productos: ProductoV[]; devoluciones: Dev[];
+  resumen: { pedidos: number; entregados: number; devueltos: number; venta: number; costo_devoluciones: number; con_anuncio: number; sin_anuncio: number; fuera_de_lucid: number; pauta: number | null; pauta_sin_pedidos: number; pauta_tienda?: { campana: string; gasto: number }[];
+    cobros?: number; cobros_cerrados?: number; costo?: number; sin_costo?: number; chats?: number | null };
+  anuncios: AnuncioV[]; productos: ProductoV[]; devoluciones: Dev[]; sin_cerrar?: SinCerrar[];
   copia: { llave: boolean; pendientes: number; revisado_en: string | null };
 };
 type Clientes = { total: number; repiten: number; devolvieron: number; filas: { telefono: string | null; nombre: string; ciudad: string | null; pedidos: number; entregados: number; devueltos: number; compras: number; ultimo: string }[] };
 
-const VISTAS = [["pedidos", "Todo junto"], ["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"], ["lucidsales", "Lucid Sales"]] as const;
+const VISTAS = [["pedidos", "Todo junto"], ["cadena", "La cadena"], ["anuncios", "Anuncios"], ["productos", "Productos"], ["devoluciones", "Devoluciones"], ["clientes", "Clientes"], ["lucidsales", "Lucid Sales"]] as const;
 const CORTES = [["mes", "Por mes"], ["producto", "Por producto"], ["ciudad", "Por ciudad"], ["transportadora", "Por transportadora"]] as const;
 const D = ({ children, fuerte, rojo }: { children: ReactNode; fuerte?: boolean; rojo?: boolean }) =>
   <td className={`text-right num ${fuerte ? "font-semibold" : ""} ${rojo ? "text-red" : ""}`}>{children}</td>;
@@ -37,7 +39,7 @@ export function VentasInternet({ datos, pedidos, desde, hasta }: { datos: DatosI
             className={`rounded-full px-4 py-2 text-sm font-semibold ${vista === id ? "btn-primary text-white" : "border border-line text-muted hover:text-text"}`}>{nombre}</button>
         ))}
       </div>
-      {vista !== "pedidos" && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+      {vista !== "pedidos" && vista !== "cadena" && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
         <Kpi etiqueta="Entregados" valor={entero(r.entregados)} nota={`de ${entero(r.pedidos)} pedidos con guía`} acento />
         <Kpi etiqueta="Venta neta" valor={plata(r.venta)} nota="Solo lo entregado, sin devoluciones" />
         <Kpi etiqueta="Pauta" valor={r.pauta == null ? "Sin datos" : plata(r.pauta)}
@@ -46,6 +48,7 @@ export function VentasInternet({ datos, pedidos, desde, hasta }: { datos: DatosI
           nota={`${entero(r.devueltos)} devueltos · te costaron ${plata(r.costo_devoluciones)} en transportadora`} />
       </div>}
       {vista === "pedidos" && (pedidos ? <PedidosGanancia key={`${desde}${hasta}`} inicial={pedidos} desde={desde} hasta={hasta} /> : <Vacio>No pude cargar los pedidos. Recarga la página.</Vacio>)}
+      {vista === "cadena" && <CadenaInternet datos={datos} plata={plata} />}
       {vista === "anuncios" && <><CalificarAnuncios cuenta={datos.cuenta} />{!!r.pauta_tienda?.length && <PautaTienda filas={r.pauta_tienda} plata={plata} />}<Anuncios datos={datos} plata={plata} /></>}
       {vista === "productos" && <Productos filas={datos.productos} plata={plata} />}
       {vista === "devoluciones" && <Devoluciones filas={datos.devoluciones} plata={plata} />}
