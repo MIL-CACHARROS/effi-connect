@@ -1325,6 +1325,10 @@ describe('migraciones de Supabase', () => {
     expect(await tg(`tg_internet_dia('GAN_CO', '${hoy}')`)).toMatchObject({ despachados: 6, valor: 1015000, wallet: { movimientos: 0 } });
     expect(await tg(`tg_internet_dia('GAN_CO', '2026-08-20')`)).toMatchObject({ despachados: 0, wallet: { movimientos: 3, entro: 0, cobros: 14000, traslados: -50000 } });
     expect((await tg(`tg_ventas_internet('GAN_CO', '${hoy}')`)).productos).toHaveLength(1);
+    const ventasTg = await tg(`tg_ventas_internet('GAN_CO', '${hoy}')`);
+    expect(Object.keys(ventasTg).sort()).toEqual(['devoluciones', 'meta_devoluciones', 'productos', 'real', 'resumen']); // nada se pierde al redefinirla
+    expect(ventasTg.meta_devoluciones).toMatchObject({ meta: 20 });
+    expect(ventasTg.meta_devoluciones).not.toHaveProperty('rescate');
     expect(await tg(`tg_anuncios('GAN_CO')`)).toHaveProperty('anuncios');
     for (const f of [`tg_internet_dia('WEB_CO', '${hoy}')`, `tg_ganancia_mes('WEB_CO', '${hoy}')`, `tg_ventas_internet('WEB_CO', '${hoy}')`, `tg_anuncios('WEB_CO')`]) expect(await tg(f)).toBeNull();
     for (const f of [`tg_internet_dia('GAN_CO', '${hoy}')`, `tg_ganancia_mes('GAN_CO', '${hoy}')`, `tg_ventas_internet('GAN_CO', '${hoy}')`, `tg_anuncios('GAN_CO')`]) {
@@ -1408,6 +1412,54 @@ describe('migraciones de Supabase', () => {
         ('CODIGO_CO', 8, 'PLANCHA MARCA', false, 0, 19, '{70000003}')`);
     expect((await db.query(`select c.producto p, c.costo::int c from public.costos_internet('CODIGO_CO') c join public.inv_articulos a on a.cuenta = 'CODIGO_CO' and a.descripcion = c.producto and not a.compras order by 2`)).rows)
       .toEqual([{ p: 'JARRA AZUL MARCA + TAPA RF 500', c: 119 }, { p: 'PLANCHA MARCA 601/602', c: 238 }]);
+  });
+  it('el repaso vuelve a leer las guías con un solo trabajo por cuenta, sin pisar el que está andando', async () => {
+    const rep = async () => (await db.query<any>(`select id::int, estado, desde_utc, avance_utc, filas::int from public.effi_sync_jobs where repaso and cuenta = 'REP_CO' and recurso = 'guias'`)).rows;
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('REP_CO', 'Repaso', 'tienda', 'CO', 'COP', 71)`);
+    await db.query(`select public.effi_sync_repasar('guias', now() - interval '75 days')`);
+    const [a] = await rep();
+    await db.exec(`update public.effi_sync_jobs set avance_utc = now() - interval '5 days', filas = 8 where id = ${a.id}`);
+    await db.query(`select public.effi_sync_repasar('guias', now() - interval '75 days')`);
+    expect((await rep())[0]).toMatchObject({ id: a.id, filas: 8, estado: 'pendiente' });
+    await db.exec(`update public.effi_sync_jobs set estado = 'listo', terminado_en = now() where id = ${a.id}`);
+    await db.query(`select public.effi_sync_repasar('guias', now() - interval '75 days')`);
+    const filas = await rep();
+    expect(filas).toHaveLength(1);
+    expect(filas[0]).toMatchObject({ id: a.id, filas: 0, estado: 'pendiente' });
+    expect(filas[0].avance_utc).toEqual(filas[0].desde_utc);
+    // Otra carga normal de la misma cuenta no choca con el repaso.
+    await db.query(`select public.effi_sync_encolar('guias', now() - interval '1 day')`);
+    expect((await db.query(`select jobname from cron.job where jobname like 'effi-repaso%' order by 1`)).rows).toHaveLength(2);
+    await db.exec(`update public.effi_accounts set activa = false where slug = 'REP_CO'`);
+  });
+  it('meta de devoluciones: por mes y producto, causas y pedidos por rescatar', async () => {
+    for (const [d, t] of [['Calle 1 # 2-3 barrio Centro', 'domicilio'], ['Cra15 #4', 'domicilio'], ['Reclama en oficina Interrapidisimo', 'oficina'], ['oficina principal', 'oficina'], ['La casa azul', 'incompleta'], ['', 'incompleta']]) {
+      expect((await db.query<{ t: string }>(`select public.tipo_entrega($1) t`, [d])).rows[0]!.t, d).toBe(t);
+    }
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id, tz_offset_min) values ('DEV_CO', 'Devueltas', 'tienda', 'CO', 'COP', 72, -300);
+      insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, fecha_estado_final, est_guia_efficommerce, estado, valor_recaudo, recaudo, vigente, contenido, direccion_destinatario, nombre_ciudad_destinatario, telefonos_destinatario, nombre_destinatario, nombre_transportadora) values
+        ${[[1, '2026-10-05', 4, 'Calle 1 # 2', 'Cali', '3000000001'], [2, '2026-10-06', 5, 'oficina', 'Lejos', '3000000002'], [3, '2026-10-07', 5, 'oficina', 'Lejos', '3000000003'], [4, '2026-10-08', 5, 'La casa', 'Lejos', '3000000004'],
+          [5, '2026-11-20', 9, 'oficina', 'Cali', '3000000005'], [6, '2026-11-21', 2, 'Calle 3 # 4', 'Cali', '57 300 000 0002'], [7, '2026-11-22', 2, 'Calle 3 # 4', 'Cali', '3000000007'], [8, '2026-11-23', 2, 'Calle 3 # 4', 'Lejos', '3000000008'],
+          [9, '2026-11-24', 3, 'Calle 3 # 4', 'Cali', '3000000009'], [10, '2026-11-24', 1, 'Calle 3 # 4', 'Cali', '3000000010', 'MENSAJERIA PROPIA'], [11, '2026-06-01', 5, 'Calle 3 # 4', 'Cali', '3000000011']]
+          .map(([id, f, est, dir, ciu, tel, tr]) => `('DEV_CO', 72, 5, ${id}, 'd${id}', '${f} 15:00Z', ${[4, 5].includes(est as number) ? `'2026-10-20 15:00Z'` : 'null'}, ${est}, 'x', 100, true, true, '1 * OLLA. 1 * FLETE. .', '${dir}', '${ciu}', '${tel}', 'Cliente ${id}', '${tr ?? 'RAPIDA'}')`).join(',')};
+      insert into public.effi_guia_estados (cuenta, empresa, sucursal, id_guia, fecha_hist_est, guia_inicial_adicional, est_guia_new, est_guia_new_efficommerce) values ('DEV_CO', 72, 5, 5, now() - interval '12 days 1 hour', false, 9, 9)`);
+    const ver = async (clientes: boolean) => (await db.query<{ d: any }>(`select public.devoluciones_internet('DEV_CO', '2026-11-30', $1) d`, [clientes])).rows[0]!.d;
+    const d = await ver(true);
+    expect(d.meses).toEqual([{ mes: '2026-10', entregados: 1, devueltos: 3, abiertos: 0 }, { mes: '2026-11', entregados: 0, devueltos: 0, abiertos: 5 }]); // sin mensajería propia ni junio
+    expect(d.productos).toEqual([{ producto: 'OLLA', meses: d.meses }]);
+    expect(d.causas.find((c: any) => c.causa === 'oficina')).toEqual({ causa: 'oficina', entregados: 0, devueltos: 2, abiertos: 1 });
+    expect(d.causas.find((c: any) => c.causa === 'ya_devolvio')).toEqual({ causa: 'ya_devolvio', entregados: 0, devueltos: 0, abiertos: 1 });
+    expect(d.ciudades).toEqual([{ ciudad: 'Lejos', entregados: 0, devueltos: 3 }]);
+    expect(d.rescate.map((r: any) => [r.guia, r.paso, r.ya_devolvio, r.ciudad_mala])).toEqual([['d5', 'oficina', false, false], ['d9', 'novedad', false, false], ['d6', 'riesgo', true, false], ['d8', 'riesgo', false, true]]);
+    expect(d.rescate[0].dias).toBe(12);
+    expect(d.por_rescatar).toEqual({ oficina: 1, novedad: 1, riesgo: 2, valor: 200 });
+    expect(JSON.stringify(await ver(false))).not.toMatch(/Cliente|300000/);
+    const [dueno, otro] = ['00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002'];
+    const app = (u: string) => como(u, () => db.query<{ d: any }>(`select public.app_devoluciones_internet() d`)).then((r) => r.rows[0]!.d);
+    expect(await app(dueno)).toMatchObject({ meta: 20 });
+    expect(await app(otro)).toBeNull();
+    await expect(como(dueno, () => db.query(`select public.devoluciones_internet('DEV_CO', '2026-11-30', true)`))).rejects.toThrow(/permission denied/);
+    await db.exec(`update public.effi_accounts set activa = false where slug = 'DEV_CO'`);
   });
   it('los informes de varios meses tienen más tiempo que las demás consultas', async () => {
     expect((await db.query(`select proname n from pg_proc where 'statement_timeout=45s' = any (proconfig) order by 1`)).rows.map((r: any) => r.n))

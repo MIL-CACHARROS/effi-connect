@@ -15,7 +15,9 @@ export type Mes = {
 };
 export type Corte = { corte: string; nombre: string; pedidos: number; entregados: number; devueltos: number; pct: number | null; costo: number };
 export type Producto = { producto: string; pedidos: number; entregados: number; devueltos: number; queda: number | null; costo_unidad: number | null };
-export type VentasMes = { resumen: { entregados: number; devueltos: number; costo_devoluciones: number }; productos: Producto[]; devoluciones: Corte[]; real?: Real | null };
+type Cierre = { entregados: number; devueltos: number; abiertos: number };
+export type MetaDevoluciones = { meta: number; meses: (Cierre & { mes: string })[]; productos: { producto: string; meses: (Cierre & { mes: string })[] }[]; por_rescatar: { oficina: number; novedad: number; riesgo: number; valor: number } };
+export type VentasMes = { resumen: { entregados: number; devueltos: number; costo_devoluciones: number }; productos: Producto[]; devoluciones: Corte[]; meta_devoluciones?: MetaDevoluciones; real?: Real | null };
 // La cuenta guardada de la pantalla «Ganancia por artículo»: los dos últimos meses completos.
 export type Real = { desde: string; hasta: string; productos: { producto: string; pedidos: number; entregados: number; devueltos: number; unidades: number; venta: number; costo: number | null; pauta: number | null; cobros_cerrados: number; cobros_devueltos: number }[] };
 export type Anuncios = {
@@ -154,6 +156,24 @@ export function ganancia(v: Parte<VentasMes>, mes: string, { plata, num, corto }
   const p = v.productos.filter((x) => x.entregados + x.devueltos > 0).slice(0, 8);
   if (!p.length) return [];
   return [[titulo, ...p.map((x) => `• ${corto(x.producto, 40)}: ${num(x.entregados)} entregados, ${x.queda == null ? 'falta su costo' : x.queda < 0 ? `pierde ${plata(-x.queda)}` : `deja ${plata(x.queda)}`}`), 'Ya con transportadora, costo con IVA y pauta.'].join('\n')];
+}
+
+// La meta de devoluciones: cómo va cada mes, qué productos la pasan este mes y a quién hay que llamar hoy.
+export function metaDevoluciones(v: Parte<VentasMes>, { plata, num, corto }: Formato): string[] {
+  const m = v ? v.meta_devoluciones : undefined;
+  if (!m?.meses.length) return [];
+  const total = (c: Cierre) => c.entregados + c.devueltos, de = (c: Cierre) => `${num((c.devueltos / total(c)) * 100)}% (${num(c.devueltos)} de ${num(total(c))})`;
+  const pasa = (c: Cierre) => c.devueltos * 100 >= total(c) * m.meta, falta = (c: Cierre) => (c.abiertos ? `, faltan ${num(c.abiertos)} por terminar` : '');
+  const x = [`🎯 <b>Meta: devoluciones por debajo del ${num(m.meta)}%</b>`, ...m.meses.slice(-3).map((c) => {
+    const nombre = MESES[Number(c.mes.slice(5, 7)) - 1]!;
+    return total(c) ? `${pasa(c) ? '🔴' : c.abiertos ? '🟠' : '🟢'} ${nombre}: ${de(c)}${falta(c)}` : `⚪ ${nombre}: ${num(c.abiertos)} por terminar`;
+  })];
+  const ultimo = m.meses.at(-1)!.mes;
+  const altos = m.productos.flatMap((p) => p.meses.filter((c) => c.mes === ultimo && total(c) >= 10 && pasa(c)).map((c) => `• ${corto(p.producto, 40)}: ${de(c)}`)).slice(0, 5);
+  if (altos.length) x.push('Productos que pasan la meta este mes:', ...altos);
+  const r = m.por_rescatar;
+  if (r.oficina + r.novedad) x.push(`📞 <b>Para llamar hoy: ${[r.oficina ? `${num(r.oficina)} en oficina` : '', r.novedad ? `${num(r.novedad)} que no se pudieron entregar` : ''].filter(Boolean).join(' y ')}, por ${plata(r.valor)}</b>`, 'La lista está en el panel, en Ventas por internet');
+  return [x.join('\n')];
 }
 
 // El porcentaje real de la página web. Misma cuenta que apps/web/src/lib/ganancia.ts: si cambia allá, cambia aquí.

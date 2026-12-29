@@ -141,6 +141,15 @@ describe('informe de Telegram', () => {
     expect(t).toContain('• OLLA: 30 entregados, deja $ 90.000\n• VASO: 5 entregados, pierde $ 7.000\n• JARRA: 5 entregados, falta su costo');
     expect(t).toContain('10 de 50 pedidos terminados (20%). En fletes costaron $ 200.000\nPor producto:\n• OLLA: 8 de 38');
     expect(t).not.toMatch(/Viejo|NUEVO|Cali/);
+    expect(t).not.toContain('Meta: devoluciones');
+    const c = (mes: string, entregados: number, devueltos: number, abiertos: number) => ({ mes, entregados, devueltos, abiertos });
+    const meta_devoluciones = { meta: 20, meses: [c('2026-09', 1, 1, 0), c('2026-10', 90, 10, 0), c('2026-11', 60, 40, 0), c('2026-12', 81, 19, 30)],
+      productos: [{ producto: 'OLLA', meses: [c('2026-12', 7, 3, 2)] }, { producto: 'JARRA', meses: [c('2026-11', 1, 9, 0), c('2026-12', 9, 1, 0)] }, { producto: 'VASO', meses: [c('2026-12', 0, 3, 0)] }],
+      por_rescatar: { oficina: 12, novedad: 5, riesgo: 2, valor: 1_500_000 } };
+    const m = armarMensaje({ ...base(), secciones: ['devoluciones'], internet: { ventas: { ...ventas, meta_devoluciones } } });
+    expect(m).toContain('por debajo del 20%</b>\n🟢 Octubre: 10% (10 de 100)\n🔴 Noviembre: 40% (40 de 100)\n🟠 Diciembre: 19% (19 de 100), faltan 30 por terminar\nProductos que pasan la meta este mes:\n• OLLA: 30% (3 de 10)\n📞');
+    expect(m).toContain('12 en oficina y 5 que no se pudieron entregar, por $ 1.500.000');
+    expect(m).not.toMatch(/Septiembre|JARRA|VASO/);
   });
   it('ganancia real: porcentaje con todo descontado y a dónde se va cada $ 100', () => {
     const p = { producto: 'OLLA', pedidos: 40, entregados: 24, devueltos: 8, unidades: 24, venta: 2_400_000, costo: 1_200_000, cobros_cerrados: 720_000, cobros_devueltos: 240_000, pauta: 400_000 };
