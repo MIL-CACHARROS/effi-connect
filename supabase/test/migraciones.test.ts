@@ -1389,6 +1389,17 @@ describe('migraciones de Supabase', () => {
     expect((await db.query(`select producto p, costo::int c from public.costos_internet('COMBO_CO') order by costo, replace(producto, ' ', '') desc, length(producto) desc`)).rows)
       .toEqual([{ p: 'PLATO-HONDO', c: 11 }, { p: 'PLATO/HONDO', c: 21 }, { p: 'JARRA AZUL 2EN1 RF 100', c: 119 }, { p: 'JARRA AZUL 2EN1 RF100', c: 119 }]);
   });
+  it('el combo con otro nombre toma el costo por código de barras, solo si sus palabras están en el artículo de compra', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('CODIGO_CO', 'Códigos', 'tienda', 'CO', 'COP', 62);
+      insert into public.inv_articulos (cuenta, id, descripcion, compras, costo_ultimo, iva, codigos) values
+        ('CODIGO_CO', 1, 'JARRA MARCA AZUL + TAPA RF 500', true, 100, 19, '{70000001}'), ('CODIGO_CO', 2, 'JARRA AZUL MARCA + TAPA RF 500', false, 0, 19, '{70000001}'),
+        ('CODIGO_CO', 3, 'PLANCHA MARCA 2 PUESTOS 601/602', true, 200, 19, '{70000002,70000003}'), ('CODIGO_CO', 4, 'PLANCHA MARCA GRANDE', true, 300, 19, '{70000003}'),
+        ('CODIGO_CO', 5, 'PLANCHA MARCA 601/602', false, 0, 19, '{70000002,70000003}'),
+        ('CODIGO_CO', 6, 'JARRA AZUL MARCA X2', false, 0, 19, '{70000001}'), ('CODIGO_CO', 7, 'JARRA AZUL SIN CODIGO', false, 0, 19, '{}'),
+        ('CODIGO_CO', 8, 'PLANCHA MARCA', false, 0, 19, '{70000003}')`);
+    expect((await db.query(`select c.producto p, c.costo::int c from public.costos_internet('CODIGO_CO') c join public.inv_articulos a on a.cuenta = 'CODIGO_CO' and a.descripcion = c.producto and not a.compras order by 2`)).rows)
+      .toEqual([{ p: 'JARRA AZUL MARCA + TAPA RF 500', c: 119 }, { p: 'PLANCHA MARCA 601/602', c: 238 }]);
+  });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';
     const emp = '00000000-0000-0000-0000-0000000000e5';
