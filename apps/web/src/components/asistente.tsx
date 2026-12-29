@@ -120,7 +120,7 @@ function Metas({ r, recargar }: { r: ResumenAsistente; recargar: () => void }) {
   const anterior = Number(r.bloques.ventas?.kpis_anterior?.ventas ?? 0);
   const metas = r.metas ?? [];
   const hayEmpresa = metas.some((m) => m.sucursal == null && m.categoria == null && m.marca == null);
-  const porArticulo = metas.some((m) => !m.con_iva);
+  const porArticulo = metas.some((m) => m.categoria != null || m.marca != null);
   const nombreMes = new Intl.DateTimeFormat("es-CO", { month: "long", timeZone: "UTC" }).format(hoy);
   return (
     <Seccion titulo={`🎯 Metas de ${nombreMes}`}>
@@ -204,7 +204,7 @@ function NuevaMeta({ r, listo, cancelar }: { r: ResumenAsistente; listo: () => v
       </select>
       <input inputMode="numeric" value={valor} placeholder="Meta del mes en pesos"
         onChange={(e) => { const n = e.target.value.replace(/\D/g, ""); setValor(n ? Number(n).toLocaleString("es-CO") : ""); }} className={sel} />
-      <p className="text-[10px] text-muted">{cat || mar ? "Con categoría o marca se mide sin IVA (todos los artículos)." : "Empresa o sucursal se mide con IVA, como en Effi."} Si la meta ya existe, se cambia.</p>
+      <p className="text-[10px] text-muted">Todas las metas se miden con IVA. Si la meta ya existe, se cambia.</p>
       {error && <p className="text-xs text-red">{error}</p>}
       <div className="flex gap-2">
         <button onClick={guardar} className="btn-primary flex-1 py-1.5 text-xs">Guardar meta</button>

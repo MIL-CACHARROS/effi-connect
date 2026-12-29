@@ -186,7 +186,7 @@ export function Inventario({ cuentas, conCompras }: { cuentas: { slug: string; n
           )}
 
           {pestana === "categorias" && (
-            <Tabla cabeza={["Categoría", "Artículos", "Unidades 30 d", "Ventas 30 d", "Ventas 90 d", "Stock", "Días de inventario", "Agotados", "Quietos"]}>
+            <Tabla cabeza={["Categoría", "Artículos", "Unidades 30 d", "Ventas 30 d con IVA", "Ventas 90 d con IVA", "Stock", "Días de inventario", "Agotados", "Quietos"]}>
               {t.categorias.filter((c) => !f || c.categoria.toLowerCase().includes(f)).map((c) => (
                 <tr key={c.categoria} className="border-t border-line">
                   <td className="p-2">{c.categoria}</td>

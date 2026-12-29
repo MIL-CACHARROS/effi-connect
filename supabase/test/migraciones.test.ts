@@ -1411,8 +1411,8 @@ describe('migraciones de Supabase', () => {
       insert into public.app_permisos (user_id, cuenta, modulos) values ('${emp}', 'ASIS_CO', array['asistente']), ('${otro}', 'ASIS_CO', array['inventario']) on conflict do nothing;
       insert into public.asis_indicadores (cuenta, bloque, desde, hasta, datos) values ('ASIS_CO', 'ventas', '2026-12-01', '2026-12-18',
         '{"kpis":{"ventas":100},"sucursal":{"ids":[1,2],"categorias":["Norte","Sur"],"valores":[70,30]}}');
-      insert into public.inv_articulos (cuenta, id, descripcion, categoria, nombre_categoria, marca, nombre_marca) values
-        ('ASIS_CO', 1, 'Bola', 17, 'NAVIDAD', 5, 'ACME'), ('ASIS_CO', 2, 'Olla', 1, 'HOGAR', 5, 'ACME');
+      insert into public.inv_articulos (cuenta, id, descripcion, categoria, nombre_categoria, marca, nombre_marca, iva) values
+        ('ASIS_CO', 1, 'Bola', 17, 'NAVIDAD', 5, 'ACME', 19), ('ASIS_CO', 2, 'Olla', 1, 'HOGAR', 5, 'ACME', 5);
     `);
     const resumen = (quien: string) => como(quien, () => db.query<{ r: any }>(`select public.asis_resumen('ASIS_CO') r`)).then((r) => r.rows[0]!.r);
     expect(await resumen(otro)).toBeNull();
@@ -1428,12 +1428,13 @@ describe('migraciones de Supabase', () => {
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 500.4)`));
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 800)`));
     expect((await resumen(emp)).metas.map((m: { meta: string; vendido: string }) => [Number(m.meta), Number(m.vendido)])).toEqual([[800, 100]]);
-    // Metas por sucursal (con IVA, del indicador) y por categoría en una sucursal (sin IVA, de las ventas por artículo).
+    // Metas por sucursal (con IVA, del indicador) y por categoría en una sucursal (de las ventas por artículo, también con IVA).
     const hoy = (await db.query<{ d: string }>(`select to_char((now() + interval '-300 minutes')::date, 'YYYY-MM-DD') d`)).rows[0]!.d;
-    await db.query(`select public.asis_guardar_dia('ASIS_CO', $1::date, $2::jsonb)`, [hoy, JSON.stringify([
+    await db.query(`select public.asis_guardar_dia('ASIS_CO', $1::date, $2::jsonb, $3::jsonb)`, [hoy, JSON.stringify([
       { sucursal: 1, articulo: 1, unidades: 2, total: 20 }, { sucursal: 1, articulo: 1, unidades: 1, total: 5 },
       { sucursal: 2, articulo: 1, unidades: 1, total: 7 }, { sucursal: 1, articulo: 2, unidades: 1, total: 9 },
-    ])]);
+      // La 1 cobra 19 % en la bola y 5 % en la olla; la 2 factura sin impuestos (página web): su precio ya es el del cliente.
+    ]), JSON.stringify([{ sucursal: 1, impuestos: 5 }, { sucursal: 1, impuestos: 0.2 }, { sucursal: 2, impuestos: 0 }])]);
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 50, 2)`));
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 40, 1, 17)`));
     await como(dueno, () => db.query(`select public.asis_guardar_meta('ASIS_CO', 100, null, null, 5)`));
@@ -1444,7 +1445,7 @@ describe('migraciones de Supabase', () => {
     const ver = (x: any) => x.metas.map((m: any) => [m.nombre_sucursal ?? '', m.nombre_categoria ?? '', m.nombre_marca ?? '', Number(m.vendido), m.con_iva]);
     // Primero la de toda la empresa; luego las más atrasadas (menor avance).
     expect(ver(rd)).toEqual([
-      ['', '', '', 100, true], ['', '', 'ACME', 41, false], ['Sur', '', '', 30, true], ['Norte', 'NAVIDAD', '', 25, false],
+      ['', '', '', 100, true], ['', '', 'ACME', 46.2, true], ['Sur', '', '', 30, true], ['Norte', 'NAVIDAD', '', 29.75, true],
     ]);
     // Un empleado con sucursal asignada solo ve las metas de su sucursal.
     await db.exec(`update public.app_permisos set sucursales = array[2] where user_id = '${emp}' and cuenta = 'ASIS_CO'`);
@@ -1562,7 +1563,9 @@ describe('migraciones de Supabase', () => {
     await db.query(`select public.inv_guardar_articulos('TGD_CO', $1::jsonb, 1, 1, true)`, [JSON.stringify([
       art(1, 'Luces', 1, 0), art(2, 'Vaso', 2, 10), art(3, 'Florero', 2, 5), art(4, 'Pedido', 2, 0, { stock_en_compras: 9 }),
     ])]);
-    await db.query(`select public.inv_guardar_ventas('TGD_CO', 30, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30 }, { articulo: 2, unidades: 60 }, { articulo: 4, unidades: 30 }])]);
+    await db.query(`select public.inv_guardar_ventas('TGD_CO', 30, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30 }, { articulo: 2, unidades: 60, total: 300, sin_iva: 100 }, { articulo: 4, unidades: 30 }])]);
+    // 200 de las tiendas + 19 %, y 100 de la página web tal cual.
+    expect(Number((await db.query<{ t: string }>(`select total t from public.inv_ventas where cuenta = 'TGD_CO' and dias = 30 and articulo = 2`)).rows[0]!.t)).toBe(338);
     await db.query(`select public.inv_guardar_ventas('TGD_CO', 90, $1::jsonb)`, [JSON.stringify([{ articulo: 1, unidades: 30 }, { articulo: 2, unidades: 60 }, { articulo: 4, unidades: 30 }])]);
     const dia = (d: string, f: unknown[]) => db.query(`select public.asis_guardar_dia('TGD_CO', $1::date, $2::jsonb)`, [d, JSON.stringify(f)]);
     await dia('2026-12-20', [{ sucursal: 1, articulo: 1, unidades: 1, total: 100 }]);
@@ -1570,10 +1573,10 @@ describe('migraciones de Supabase', () => {
     await dia('2026-12-13', [{ sucursal: 1, articulo: 1, unidades: 1, total: 40 }, { sucursal: 1, articulo: 2, unidades: 1, total: 30 }]);
     await db.exec(`insert into public.asis_metas (cuenta, mes, meta, categoria) values ('TGD_CO', '2026-12-01', 500, 1), ('TGD_CO', '2026-12-01', 900, null)`);
     const d = await datos();
-    expect(d.metas).toEqual([{ meta: 900, sucursal: null, nombre: null, vendido: null }, { meta: 500, sucursal: null, nombre: 'NAVIDAD', vendido: 140 }]);
-    expect(d.categorias).toEqual(expect.arrayContaining([{ nombre: 'NAVIDAD', ahora: 100, antes: 40 }, { nombre: 'HOGAR', ahora: 0, antes: 30 }]));
+    expect(d.metas).toEqual([{ meta: 900, sucursal: null, nombre: null, vendido: null }, { meta: 500, sucursal: null, nombre: 'NAVIDAD', vendido: 166.6 }]);
+    expect(d.categorias).toEqual(expect.arrayContaining([{ nombre: 'NAVIDAD', ahora: 119, antes: 47.6 }, { nombre: 'HOGAR', ahora: 0, antes: 35.7 }]));
     const top = async (dd: string) => (await db.query<{ t: any }>(`select public.tg_mas_vendidos('TGD_CO', $1) t`, [dd])).rows[0]!.t;
-    expect(await top('2026-12-13')).toEqual([{ nombre: 'Luces', unidades: 1, total: 40 }, { nombre: 'Vaso', unidades: 1, total: 30 }]);
+    expect(await top('2026-12-13')).toEqual([{ nombre: 'Luces', unidades: 1, total: 47.6 }, { nombre: 'Vaso', unidades: 1, total: 35.7 }]);
     expect(await top('2026-12-01')).toEqual([]);
     expect(d.agotados).toEqual({ n: 1, top: [{ nombre: 'Luces', u30: 30 }] }); // lo que ya viene en compras no cuenta
     expect(d.por_agotarse).toEqual({ n: 1, top: [{ nombre: 'Vaso', stock: 10, dias: 5 }] });
