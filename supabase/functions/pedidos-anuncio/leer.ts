@@ -25,3 +25,24 @@ export function leerPedido(contacto_id: string, datos: unknown): Pedido {
 
 /** Embudos donde Lucid Bot deja los pedidos (los id cambian de una cuenta a otra). */
 export const esDePedidos = (nombre: unknown) => /^(pedidos\b|estados? de pedido)/i.test(texto(nombre));
+
+export type SinCerrar = { oportunidad_id: string; contacto_id: string; motivo: string; producto: string; valor: number | null; creado_en: string | null };
+
+const pesos = (s: string | undefined) => Number((s ?? '').replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '')) || null;
+
+/** Un pedido abierto que no llegó a Effi: el cliente no confirmó o Lucid Sales lo rechazó. Del texto solo salen productos y total. */
+export function leerSinCerrar(o: Record<string, any>, fecha: (s: unknown) => string | null): SinCerrar | null {
+  const titulo = texto(o.title), etapa = texto(o.stage?.name);
+  if (o.status !== 'open') return null;
+  const motivo = /^\{\s*"ok"\s*:\s*false/.test(titulo)
+    ? /"path"\s*:\s*"phone"/.test(titulo) ? 'telefono' : /ciudad|departamento/i.test(titulo) ? 'ciudad' : /faltan campos/i.test(titulo) ? 'faltan_datos' : 'otro'
+    : /^pendiente por confirmar/i.test(etapa) ? 'sin_confirmar' : /por subir/i.test(etapa) ? 'por_subir' : null;
+  if (!motivo) return null;
+  // El total del texto manda: el campo valor suele venir en 0 o con el de un pedido anterior.
+  const producto = titulo.startsWith('{') ? '' : [...titulo.matchAll(/^[\s-]*(\d{1,4}) x ([^\n]+?)(?:\s+—[^\n]*)?\s*$/gm)].map((m) => `${m[1]} x ${m[2]}`).join(' + ');
+  return { oportunidad_id: texto(o.id), contacto_id: texto(o.contact_id), motivo, producto,
+    valor: pesos(/Total pedido:\D*?(\d[\d.,]*)/i.exec(titulo)?.[1]) ?? (Number(o.value) || null), creado_en: fecha(o.created_at) };
+}
+
+/** Los embudos donde se confirma y se sube el pedido (no los de seguimiento). */
+export const esDeCierre = (nombre: unknown) => /^pedidos\b/i.test(texto(nombre));

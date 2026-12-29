@@ -19,9 +19,14 @@ export type VentasMes = { resumen: { entregados: number; devueltos: number; cost
 export type Anuncios = {
   anuncios: { anuncio_id?: string; anuncio: string | null; campana: string | null; activo: boolean; nota: string; motivo: string; gasto: number | null; pedidos: number; devueltos: number; gana_pedido: number | null }[];
 };
+export type Cadena = {
+  resumen: { pedidos: number; con_anuncio: number; entregados: number; devueltos: number; pauta: number | null; chats: number | null };
+  anuncios: { anuncio: string | null; gasto: number | null; chats: number | null; pedidos: number; paso: string; queda: number | null }[];
+  sin_cerrar: { sin_confirmar: number; no_subieron: number; valor: number; sin_valor: number };
+};
 // undefined = no se pidió; null = se pidió y no se pudo calcular; false = esa empresa no vende por internet.
 export type Parte<T> = T | null | false | undefined;
-export type Internet = { dia?: Parte<Dia>; meses?: Parte<Mes[]>; ventas?: Parte<VentasMes>; anuncios?: Parte<Anuncios> };
+export type Internet = { dia?: Parte<Dia>; meses?: Parte<Mes[]>; ventas?: Parte<VentasMes>; anuncios?: Parte<Anuncios>; cadena?: Parte<Cadena> };
 
 export const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const NOTAS: [string, string][] = [['apagar', '🔴 Apagar'], ['mejorar', '🟠 Mejorar'], ['subir', '🟢 Subir'], ['dejar', '🔵 Dejar igual']];
@@ -95,6 +100,27 @@ export function pautaVentasEnvios(i: Internet, gastoDia: number, falla: boolean,
   const viejas = i.dia ? i.dia.fuentes.filter((s) => FUENTES[s.fuente] && (!s.en || ahora - Date.parse(s.en) > FUENTES[s.fuente]![1] * 3_600_000)).map((s) => FUENTES[s.fuente]![0]) : [];
   if (viejas.length) partes.push(`⚠️ Datos sin actualizar: ${viejas.join(', ')}.`);
   return partes;
+}
+
+const PASOS: Record<string, string> = { no_vende: 'gastó y no vendió', pauta_cara: 'la pauta cuesta más de lo que deja', devoluciones: 'se le va en devoluciones', precio: 'el precio no cubre producto y flete' };
+
+// La cadena del mes: de la pauta a la venta entregada, y en qué paso se pierde. La cuenta de lo que queda va aparte, en «Pauta contra ventas».
+export function cadena(c: Parte<Cadena>, mes: string, { plata, num, corto }: Formato): string[] {
+  if (c === undefined || c === false) return [];
+  const titulo = `🔗 <b>La cadena de internet en ${mes}</b>`;
+  if (!c) return [`${titulo}\n${FALLA}`];
+  const r = c.resumen, s = c.sin_cerrar, camino = r.pedidos - r.entregados - r.devueltos, n = s.sin_confirmar + s.no_subieron;
+  if (!r.pedidos && !r.pauta && !n) return [];
+  const x = [titulo, `📢 Pauta: ${r.pauta == null ? 'sin datos' : plata(r.pauta)}`];
+  if (r.chats) x.push(`💬 Chats: ${num(r.chats)}`);
+  x.push(`📦 Pedidos: ${num(r.pedidos)}${r.con_anuncio ? ` (${num(r.con_anuncio)} de anuncios${r.chats ? `, uno por cada ${num(r.chats / r.con_anuncio)} chats` : ''})` : ''}`,
+    `✅ Entregados: ${num(r.entregados)} · ↩️ devueltos: ${num(r.devueltos)} · 🚚 en camino: ${num(camino)}`);
+  if (n) x.push(`⏳ <b>Por rescatar: ${num(n)} ${n === 1 ? 'pedido' : 'pedidos'}${s.valor ? ` por ${plata(s.valor)}` : ''}</b>${s.sin_valor && s.valor ? ` (${num(s.sin_valor)} sin valor anotado)` : ''}`,
+    `${[s.sin_confirmar ? `${num(s.sin_confirmar)} sin confirmar` : '', s.no_subieron ? `${num(s.no_subieron)} que no subieron` : ''].filter(Boolean).join(' y ')}. Están en el panel, en Ventas por internet, La cadena`);
+  const pierde = (a: Cadena['anuncios'][number]) => -(a.queda ?? -(a.gasto ?? 0));
+  const malos = c.anuncios.filter((a) => pierde(a) > 0).sort((a, b) => pierde(b) - pierde(a)).slice(0, 4);
+  if (malos.length) x.push('Donde más se va la plata:', ...malos.map((a) => `• ${corto(a.anuncio ?? 'Sin nombre')}: gastó ${plata(a.gasto ?? 0)}, ${num(a.pedidos)} ${a.pedidos === 1 ? 'pedido' : 'pedidos'}. ${(PASOS[a.paso] ?? '').replace(/^./, (l) => l.toUpperCase())}`));
+  return [x.join('\n')];
 }
 
 export function anuncios(a: Parte<Anuncios>, { plata, num, corto }: Formato): string[] {

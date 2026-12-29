@@ -22,7 +22,7 @@
 
 import { armarMensaje, diaDelInforme, inicioMes, mismosDiasMesPasado, sumarDias, trocear, type Datos, type Deuda, type Entrada, type Seccion, type Ventas } from './mensaje.ts';
 
-import type { Internet, Parte } from './internet.ts';
+import type { Cadena, Internet, Parte } from './internet.ts';
 import { crearVoz, hablar } from './voz.ts';
 import { detalle, direccion, enHorario, falta, frase, frasePrueba, leerRespuesta, nombreDe, repartir, tocaInternet, tocaVentas, type Persona, type Previa } from './llamadas.ts';
 
@@ -179,6 +179,10 @@ async function cifras(c: Cuenta, key: string, hora: number, secciones: Seccion[]
   const top = await extra('ventas', () => rpc('tg_mas_vendidos', { p_cuenta: c.slug, p_dia: dia }) as Promise<NonNullable<Entrada['mas_vendidos']>>);
   const pauta = await extra('pauta', () => rpc('tg_pauta', { p_cuenta: c.slug, p_dia: dia }) as Promise<Entrada['pauta']>);
   const web = await internet(c, dia, secciones);
+  // La cadena va solo en el informe: las llamadas no la usan.
+  if (web.dia !== undefined && secciones.includes('pauta')) {
+    web.cadena = await (rpc('tg_cadena_internet', { p_cuenta: c.slug, p_hasta: dia }) as Promise<Cadena | null>).then((x) => x ?? false, (e) => { console.error('tg_cadena_internet', c.slug, texto(e)); return null; });
+  }
   const datos: Datos = await rpc('tg_datos', { p_cuenta: c.slug, p_dia: dia });
   const bloques: D[] = await sb(`asis_indicadores?cuenta=eq.${c.slug}&bloque=eq.alertas&select=datos`);
   return {
