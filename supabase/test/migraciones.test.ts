@@ -1087,6 +1087,31 @@ describe('migraciones de Supabase', () => {
     expect(v.devoluciones.find((d: any) => d.corte === 'ciudad' && d.nombre === 'Cali')).toMatchObject({ devueltos: 1, pct: 0.5, costo: 18000 });
     expect(v.devoluciones.find((d: any) => d.corte === 'mes')).toMatchObject({ nombre: '2026-09', pedidos: 4 });
 
+    // La cadena: lo que falta para la cuenta completa, el paso donde se pierde y los pedidos por rescatar.
+    expect(v.resumen).toMatchObject({ cobros: 28000, cobros_cerrados: 28000, costo: 40000, sin_costo: 1, chats: 10 });
+    expect(v.anuncios.map((a: any) => a.paso)).toEqual(['esperar', 'esperar']);
+    expect(v.productos.find((p: any) => p.producto === 'OLLA UNO')).toMatchObject({ chats: 9, cobros_cerrados: 28000, paso: 'esperar' });
+    const paso = async (...a: (number | boolean | null)[]) => (await db.query<{ p: string }>(`select public.paso_internet($1, $2, $3, $4, $5, $6, $7, $8) p`, a)).rows[0]!.p;
+    expect(await paso(60000, 0, 0, 0, 0, 0, 0, false)).toBe('no_vende');
+    expect(await paso(null, 9, 9, 0, 900000, 90000, 450000, false)).toBe('falta_pauta');
+    expect(await paso(10000, 9, 9, 0, 900000, 90000, null, true)).toBe('falta_costo');
+    expect(await paso(100000, 10, 10, 0, 1000000, 100000, 500000, false)).toBe('gana');
+    expect(await paso(500000, 10, 10, 0, 1000000, 100000, 500000, false)).toBe('pauta_cara');
+    expect(await paso(10000, 10, 10, 0, 500000, 100000, 500000, false)).toBe('precio');
+    expect(await paso(500000, 10, 7, 3, 700000, 145000, 350000, false)).toBe('devoluciones');
+    expect(await paso(10000, 10, 7, 3, 700000, 145000, 350000, false)).toBe('gana_devuelve');
+    const sueltos = (filas: object[]) => db.query(`select public.lucid_guardar_sin_cerrar($1::jsonb)`, [JSON.stringify(filas)]);
+    const suelto = (id: string, contacto_id: string, x: object = {}) => ({ oportunidad_id: id, contacto_id, motivo: 'sin_confirmar', producto: '1 x VASO', valor: 60000, creado_en: '2026-09-10T03:00:00Z', ...x });
+    const lista = async () => (await db.query<{ d: any }>(`select public.sin_cerrar_internet('WEB_CO', '2026-09-01', '2026-09-30') d`)).rows[0]!.d;
+    // El 1 compró antes (sigue por rescatar); el 3 ya tiene una guía posterior; el 9 repite y vale el último.
+    await sueltos([suelto('1', '1'), suelto('2', '3', { creado_en: '2026-09-02T03:00:00Z' }), suelto('3', '9', { valor: 0, motivo: 'telefono' }), suelto('4', '9', { creado_en: '2026-09-08T03:00:00Z' })]);
+    expect(await lista()).toEqual([
+      { contacto_id: '1', motivo: 'sin_confirmar', producto: '1 x VASO', valor: 60000, dia: '2026-09-09', anuncio_id: '111111111' },
+      { contacto_id: '9', motivo: 'telefono', producto: '1 x VASO', valor: null, dia: '2026-09-09', anuncio_id: null }]);
+    await sueltos([suelto('1', '1')]);
+    expect(await lista()).toHaveLength(1);
+    expect((await db.query(`select count(*)::int n from public.lucid_sin_cerrar`)).rows).toEqual([{ n: 4 }]); // nada se borra
+
     await db.exec(`update public.effi_guias set fecha_trans = now() - interval '1 day' where cuenta = 'WEB_CO'`); // es la tienda con más guías recientes
     await db.exec(`update public.effi_accounts set recibe_meta = (slug = 'WEB_CO') where pais = 'CO' and tipo = 'tienda'`);
     const clientes = (q: string, b: string) => como(q, () => db.query<{ d: any }>(`select public.app_clientes_internet($1) d`, [b])).then((r) => r.rows[0]!.d);
@@ -1094,7 +1119,12 @@ describe('migraciones de Supabase', () => {
     expect((await clientes(dueno, 'ana')).filas).toMatchObject([{ telefono: '3000000001', pedidos: 2, entregados: 1, devueltos: 1, compras: 100000 }]);
     expect(await clientes(otro, '')).toBeNull();
     const pantalla = (q: string) => como(q, () => db.query<{ d: any }>(`select public.app_ventas_internet('2020-01-01', '2030-01-01') d`)).then((r) => r.rows[0]!.d);
-    expect((await pantalla(dueno)).cuenta).toBe('WEB_CO');
+    expect(await pantalla(dueno)).toMatchObject({ cuenta: 'WEB_CO', sin_cerrar: [] }); // ahora sus guías son posteriores
+    const tgCadena = (cta: string) => db.query<{ d: any }>(`select public.tg_cadena_internet('${cta}', (now() at time zone 'America/Bogota')::date) d`).then((r) => r.rows[0]!.d);
+    expect(await tgCadena('WEB_CO')).toMatchObject({ sin_cerrar: { sin_confirmar: 0, no_subieron: 0, valor: 0 } });
+    expect(await tgCadena('NETA_CO')).toBeNull();
+    expect((await como(dueno, () => db.query(`select * from public.lucid_sin_cerrar`))).rows).toEqual([]);
+    await expect(como(dueno, () => db.query(`select public.tg_cadena_internet('WEB_CO', '2026-09-30')`))).rejects.toThrow(/permission denied/);
     expect(await pantalla(otro)).toBeNull();
     await expect(como(otro, () => db.query(`select public.app_guardar_costo_producto('Vaso', 1)`))).rejects.toThrow(/Solo el dueño/);
     await como(dueno, () => db.query(`select public.app_guardar_costo_producto(' vaso ', 9000)`));
