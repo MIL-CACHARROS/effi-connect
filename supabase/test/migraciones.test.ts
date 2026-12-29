@@ -889,14 +889,38 @@ describe('migraciones de Supabase', () => {
     expect(p.calle!.n_sin_liquidar).toBe(1);
     expect(Number(p.calle!.en_camino)).toBe(70000);
     expect(Number(p.calle!.total)).toBe(120000);
-    const crema = p.productos.find((x) => x.producto === 'Crema A')!;
-    const gel = p.productos.find((x) => x.producto === 'Gel B')!;
+    const crema = p.productos.find((x) => x.producto === 'CREMA A')!;
+    const gel = p.productos.find((x) => x.producto === 'GEL B')!;
     expect(p.productos).toHaveLength(2);
     expect([crema.guias, Number(crema.unidades), crema.entregadas]).toEqual([2, 3, 2]);
     expect(Number(crema.recaudo)).toBe(60000); // 2 de 3 unidades de OP1
     expect(Number(crema.utilidad)).toBe(32000); // (90000 − 30000 − 12000) × 2/3
     expect([gel.guias, Number(gel.unidades)]).toEqual([2, 2]);
     expect(Number(gel.utilidad)).toBe(16000);
+    // Como en la ficha del artículo en Effi: precio y costo con IVA, y el % de utilidad es sobre el precio de venta.
+    const ficha = (await db.query<{ p: string }>(`select round((55042.02 * 1.19 - public.costo_con_iva(0, 0, 24285.71, 19, 'CO')) / (55042.02 * 1.19) * 100, 2) p`)).rows[0]!.p;
+    expect(Number(ficha)).toBe(55.88);
+    // OP1 ya trae el costo de la wallet. Una guía de mercancía propia toma el del artículo, con IVA; sin costo no hay utilidad.
+    await db.exec(`
+      insert into public.inv_articulos (cuenta, id, descripcion, compras, costo_ultimo, iva) values ('T_OPE', 1, 'Olla 1.8L', true, 10000, 19), ('T_OPE', 2, 'Vaso', true, 1000, 5);
+      insert into public.effi_guias (cuenta, empresa, sucursal, id, guia, fecha_trans, est_guia_efficommerce, recaudo, valor_recaudo, contenido, fecha_recaudo) values
+        ('T_OPE', 91, 1, 4, 'OP4', '2026-04-10 15:00+00', 4, true, 50000, '2 * Olla 1.8L. 1 * Vaso. 1 * FLETE.', '2026-04-12 15:00+00'),
+        ('T_OPE', 91, 1, 5, 'OP5', '2026-04-10 15:00+00', 4, true, 9000, '1 * Taza.', '2026-04-12 15:00+00'),
+        ('T_OPE', 91, 1, 6, 'OP6', '2026-04-10 15:00+00', 4, true, 9000, '1 * Vaso.', null);
+      insert into public.effi_wallet (cuenta, id, t_movimiento, valor, guia_inicial, vigente) values
+        ('T_OPE', 4, 1, 50000, 'OP4', true), ('T_OPE', 5, 7, -5000, 'OP4', true), ('T_OPE', 6, 1, 9000, 'OP5', true);
+      refresh materialized view public.effi_mv_guia_wallet;
+    `);
+    const abril = (f: string) => como(dueno, () => db.query<{ p: any }>(`select public.${f}('T_OPE', '2026-04-01', '2026-04-30') p`)).then((r) => r.rows[0]!.p);
+    const pa = (await abril('operacion_panel')).productos.map((x: any) => [x.producto, Number(x.costo), x.utilidad == null ? null : Math.round(Number(x.utilidad)), x.falta_costo]);
+    expect(pa).toEqual(expect.arrayContaining([['OLLA 1.8L', 23800, 6200, false], ['TAZA', 0, null, true], ['VASO', 1050, 13950, false]]));
+    expect(pa).toHaveLength(3);
+    const ut = await abril('kpi_utilidad');
+    expect(Number(ut.pyg_total)).toBe(29150); // 59.000 − flete 5.000 − 24.850; OP6 aún no se paga, no resta
+    expect(ut.sin_costo).toBe(1);
+    const de = (await abril('kpi_despacho')).entregado;
+    expect([Number(de.costo), de.costo_estimadas]).toEqual([25900, 1]);
+    expect((await abril('kpi_pendientes')).inconsistencias.find((x: any) => x.guia === 'OP6').costo).toBe(1050);
     const inf = (await como(dueno, () => db.query<{ i: { ciudades: { guias: number }[]; fletes: { transp: string; flete: number; n_flete: number }[]; prod_ciudad: { producto: string; guias: number; unidades: number }[] } }>(
       `select public.operacion_informes('T_OPE', '2026-03-01', '2026-03-31') i`))).rows[0]!.i;
     expect(inf.ciudades).toHaveLength(1);
@@ -1364,6 +1388,17 @@ describe('migraciones de Supabase', () => {
         ('COMBO_CO', 4, 'PLATO-HONDO', true, 10, 0, 5), ('COMBO_CO', 5, 'PLATO/HONDO', true, 20, 0, 5), ('COMBO_CO', 6, 'PLATO HONDO', false, 0, 0, 5)`);
     expect((await db.query(`select producto p, costo::int c from public.costos_internet('COMBO_CO') order by costo, replace(producto, ' ', '') desc, length(producto) desc`)).rows)
       .toEqual([{ p: 'PLATO-HONDO', c: 11 }, { p: 'PLATO/HONDO', c: 21 }, { p: 'JARRA AZUL 2EN1 RF 100', c: 119 }, { p: 'JARRA AZUL 2EN1 RF100', c: 119 }]);
+  });
+  it('el combo con otro nombre toma el costo por código de barras, solo si sus palabras están en el artículo de compra', async () => {
+    await db.exec(`insert into public.effi_accounts (slug, nombre, tipo, pais, divisa, empresa_id) values ('CODIGO_CO', 'Códigos', 'tienda', 'CO', 'COP', 62);
+      insert into public.inv_articulos (cuenta, id, descripcion, compras, costo_ultimo, iva, codigos) values
+        ('CODIGO_CO', 1, 'JARRA MARCA AZUL + TAPA RF 500', true, 100, 19, '{70000001}'), ('CODIGO_CO', 2, 'JARRA AZUL MARCA + TAPA RF 500', false, 0, 19, '{70000001}'),
+        ('CODIGO_CO', 3, 'PLANCHA MARCA 2 PUESTOS 601/602', true, 200, 19, '{70000002,70000003}'), ('CODIGO_CO', 4, 'PLANCHA MARCA GRANDE', true, 300, 19, '{70000003}'),
+        ('CODIGO_CO', 5, 'PLANCHA MARCA 601/602', false, 0, 19, '{70000002,70000003}'),
+        ('CODIGO_CO', 6, 'JARRA AZUL MARCA X2', false, 0, 19, '{70000001}'), ('CODIGO_CO', 7, 'JARRA AZUL SIN CODIGO', false, 0, 19, '{}'),
+        ('CODIGO_CO', 8, 'PLANCHA MARCA', false, 0, 19, '{70000003}')`);
+    expect((await db.query(`select c.producto p, c.costo::int c from public.costos_internet('CODIGO_CO') c join public.inv_articulos a on a.cuenta = 'CODIGO_CO' and a.descripcion = c.producto and not a.compras order by 2`)).rows)
+      .toEqual([{ p: 'JARRA AZUL MARCA + TAPA RF 500', c: 119 }, { p: 'PLANCHA MARCA 601/602', c: 238 }]);
   });
   it('sucursales por usuario: el empleado solo ve el stock de sus sucursales; solo el dueño las asigna', async () => {
     const dueno = '00000000-0000-0000-0000-000000000001';

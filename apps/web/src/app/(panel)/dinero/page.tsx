@@ -45,6 +45,7 @@ export default async function DineroPage({ searchParams }: PageProps<"/dinero">)
           const tEgr = egresos.reduce((a, l) => a + Number(l.total), 0);
           const tRev = reversiones.reduce((a, l) => a + Number(l.total), 0);
           const util = tIng + tEgr + tRev;
+          const conCosto = egresos.some((l) => l.linea === "Costo de mercancía");
           const i = infoCuenta(c);
           return (
             <section key={c} className="card p-5">
@@ -53,9 +54,9 @@ export default async function DineroPage({ searchParams }: PageProps<"/dinero">)
                 <span className="text-xs text-muted">PyG Effi · {i.divisa}</span>
               </header>
               <div className="card-glow rounded-xl border border-line p-4 mb-4">
-                <div className="text-xs text-muted">Utilidad bruta Effi (antes de publicidad y gastos fijos)</div>
+                <div className="text-xs text-muted">{conCosto ? "Utilidad bruta Effi (antes de publicidad y gastos fijos)" : "Lo que dejó la wallet (no es la ganancia: falta restar el costo del producto con IVA, la publicidad y los gastos)"}</div>
                 <div className={`num text-3xl font-semibold mt-1 ${util >= 0 ? "text-green" : "text-red"}`}>{dinero(util, c)}</div>
-                <div className="text-xs text-muted mt-1">Margen sobre recaudo: {tIng ? `${((util / tIng) * 100).toFixed(1).replace(".", ",")} %` : "—"}</div>
+                {conCosto && <div className="text-xs text-muted mt-1">Margen sobre recaudo: {tIng ? `${((util / tIng) * 100).toFixed(1).replace(".", ",")} %` : "—"}</div>}
               </div>
               <Bloque titulo="Ingresos" filas={ingresos} total={tIng} cuenta={c} />
               <Bloque titulo="Egresos" filas={egresos} total={tEgr} cuenta={c} />

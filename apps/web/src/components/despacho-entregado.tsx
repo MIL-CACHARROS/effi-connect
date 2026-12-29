@@ -44,7 +44,7 @@ export async function DespachoEntregado({ f }: { f: Filtros }) {
         <Tarjeta titulo="Ventas" valor={entero(D.n)} />
         <Tarjeta titulo="Venta total (despachado)" badge={pctDe(D.venta, D.venta)} valor={$(D.venta)} ayuda={`${entero(D.n)} guías despachadas`} pie={prom(D.venta, D.n)} />
         <Tarjeta titulo="Costo mercancía (despachado)" badge={pctDe(D.costo, D.venta)} valor={$(D.costo)}
-          ayuda={D.costo_estimadas ? `Incluye ${entero(D.costo_estimadas)} guías aún sin cobro de mercancía (costo estimado por producto). Devoluciones en 0.` : "Devoluciones en 0."}
+          ayuda={D.costo_estimadas ? `Con IVA. ${entero(D.costo_estimadas)} guías sin costo conocido: se estima por producto o queda en 0. Devoluciones en 0.` : "Con IVA. Devoluciones en 0."}
           pie={prom(D.costo, D.n)} />
         <Tarjeta titulo="Flete (despachado)" badge={pctDe(D.flete, D.venta)} valor={$(D.flete)} pie={prom(D.flete, D.n)} />
         <Tarjeta titulo="Publicidad (sobre despachado)" badge={hayAds ? pctDe(ads!.total!, D.venta) : null} valor={hayAds ? $(ads!.total!) : "—"}
@@ -57,7 +57,7 @@ export async function DespachoEntregado({ f }: { f: Filtros }) {
         <Tarjeta titulo="Ventas entregadas" valor={entero(E.n)} />
         <Tarjeta titulo="Venta total (entregado)" badge={pctDe(E.venta, E.venta)} valor={$(E.venta)} pie={prom(E.venta, E.n)} />
         <Tarjeta titulo="Costo mercancía (entregado)" badge={pctDe(E.costo, E.venta)} valor={$(E.costo)}
-          ayuda={E.costo_estimadas ? `${entero(E.costo_estimadas)} entregadas sin cobro de mercancía aún (estimado)` : "Costo real: wallet de Effi"}
+          ayuda={E.costo_estimadas ? `Con IVA. ${entero(E.costo_estimadas)} entregadas sin costo conocido: se estima por producto o queda en 0` : "Con IVA: lo que cobró la wallet o el costo de tu artículo en Effi"}
           pie={prom(E.costo, E.n)} />
         <Tarjeta titulo="Flete (entregado)" badge={pctDe(E.flete, E.venta)} valor={$(E.flete)} pie={prom(E.flete, E.n)}>
           <div className="mt-2 space-y-0.5">
@@ -120,7 +120,7 @@ export function Tarjeta({ titulo, valor, badge, ayuda, pie, pendiente, children 
 
 // "Resumen real: utilidad neta": solo el resultado y su % sobre la venta total.
 // El desglose (PyG, proyección de pendientes, publicidad y gastos) va en la pestaña 📈 Utilidad.
-export function UtilidadNeta({ u, ventaTotal, cuenta }: { u: Pick<Utilidad, "utilidad_neta">; ventaTotal: number; cuenta: string }) {
+export function UtilidadNeta({ u, ventaTotal, cuenta }: { u: Pick<Utilidad, "utilidad_neta" | "sin_costo">; ventaTotal: number; cuenta: string }) {
   const neta = u.utilidad_neta;
   return (
     <div className="card card-glow p-5">
@@ -129,6 +129,7 @@ export function UtilidadNeta({ u, ventaTotal, cuenta }: { u: Pick<Utilidad, "uti
       <div className="text-sm text-muted mt-1">
         {ventaTotal ? `${((neta / ventaTotal) * 100).toFixed(1).replace(".", ",")}%` : "—"} de utilidad neta real sobre venta total
       </div>
+      {!!u.sin_costo && <div className="text-sm text-amber mt-1">Falta el costo de {entero(u.sin_costo)} {u.sin_costo === 1 ? "pedido" : "pedidos"}: la utilidad real es menor.</div>}
     </div>
   );
 }
