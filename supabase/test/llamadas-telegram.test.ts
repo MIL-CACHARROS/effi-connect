@@ -64,7 +64,7 @@ describe('llamadas de alerta', () => {
       expect(claves(con({ meses: [mes()] }))).toEqual([]); // 600 a mitad de mes: va bien
       const mal = con({ meses: [mes({}, { neto: 200, entregados: 10, en_camino: 5 })] });
       expect(claves(mal)).toEqual(['pauta:meta']);
-      expect(detalle('T', alertas(mal, [], HOY, AHORA))).toContain('A este ritmo cerrarías en $ 600, contando 5 en camino');
+      expect(detalle('T', alertas(mal, [], HOY, AHORA))).toContain('A este ritmo cierras el mes en $ 400. Si se entregaran también los 5 sin terminar, en $ 600.');
       expect(claves(con({ meses: [mes({}, { neto: 1, dia: 6 })] }))).toEqual([]);
       expect(claves(con({ meses: mal.internet!.meses }, '2026-12-22T13:00:00Z'))).toEqual([]);
       expect(claves(con({ meses: [mes({}, { meta: null, meta_pauta: null })] }))).toEqual([]);

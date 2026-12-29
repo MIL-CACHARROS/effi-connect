@@ -53,7 +53,7 @@ function deInternet(s: Situacion, semana: Set<string>, plata: (x: number) => str
     // Al que va en camino se le da por entregado: si ni así alcanza, va atrasado de verdad.
     const posible = m.entregados && m.neto > 0 ? m.neto + m.en_camino * (m.neto / m.entregados) : null, cierre = posible === null ? null : (posible / m.dia) * m.dias;
     if (m.dia >= DIA_RITMO && cierre !== null && cierre < m.meta && !semana.has('pauta:meta')) {
-      r.push({ clave: 'pauta:meta', habla: 'la venta por internet va atrasada para la meta', detalle: `🎯 Meta por internet: llevas ${plata(m.neto)} de ${plata(m.meta)}, ya sin devoluciones ni fletes. Faltan ${plata(m.meta - m.neto)}.\nA este ritmo cerrarías en ${plata(cierre)}, contando ${m.en_camino} en camino como si todos se entregaran.` });
+      r.push({ clave: 'pauta:meta', habla: 'la venta por internet va atrasada para la meta', detalle: `🎯 Meta por internet: llevas ${plata(m.neto)} de ${plata(m.meta)}, ya sin devoluciones ni fletes. Faltan ${plata(m.meta - m.neto)}.\nA este ritmo cierras el mes en ${plata((m.neto / m.dia) * m.dias)}${m.en_camino ? `. Si se entregaran también los ${m.en_camino} sin terminar, en ${plata(cierre)}` : ''}.` /* la primera cifra es la misma del informe */ });
     }
     const p = m.pauta ?? 0, pasada = p > m.meta_pauta, va = (p / m.dia) * m.dias;
     if (pasada && !semana.has('pauta:tope')) {
